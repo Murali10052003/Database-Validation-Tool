@@ -12,8 +12,10 @@ reports
 data
 Queries
 requirements
-fronrend_samples
+frontend_samples
+Images*
 docs
+technical-docs
 tests
 config/examples
 **/.pytest_cache

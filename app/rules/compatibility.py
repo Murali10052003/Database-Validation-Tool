@@ -24,6 +24,10 @@ def check_type_compatibility(
                 if col.logical_type is not LogicalType.UNKNOWN:
                     continue
                 fqn = f"{schema.name}.{table.name}.{col.name}"
+                reason = col.extra.get("unknown_reason")
+                detail = (
+                    f"type {col.native_type!r} has no canonical mapping for {target_type.value}"
+                )
                 results.append(
                     ValidationResult(
                         check_id=f"compatibility:type:{fqn}",
@@ -33,8 +37,9 @@ def check_type_compatibility(
                         status=ValidationStatus.WARNING,
                         severity=Severity.MEDIUM,
                         differences=[
-                            f"type {col.native_type!r} has no canonical mapping for "
-                            f"{target_type.value}; verify the target type manually"
+                            f"{detail} ({reason}); verify the target type manually"
+                            if reason
+                            else f"{detail}; verify the target type manually"
                         ],
                     )
                 )

@@ -67,7 +67,8 @@ COLUMNS_SQL = """
         column_default,
         is_identity,
         is_generated,
-        udt_name
+        udt_name,
+        datetime_precision
     FROM information_schema.columns
     WHERE table_schema = %(schema)s
       AND table_name = %(table)s
@@ -327,6 +328,7 @@ class PostgreSQLMetadataCollector:
             is_identity,
             is_generated,
             udt_name,
+            datetime_precision,
         ) = row
         length = int(char_length) if char_length is not None else None
         # PostgreSQL reports numeric_precision for integer types in bits (radix 2),
@@ -338,7 +340,10 @@ class PostgreSQLMetadataCollector:
             scale = int(numeric_scale) if numeric_scale is not None else None
         else:
             precision = scale = None
-        normalized = self._normalizer.normalize(data_type, length, precision, scale)
+        fraction = int(datetime_precision) if datetime_precision is not None else None
+        normalized = self._normalizer.normalize(
+            data_type, length, precision, scale, fractional_digits=fraction
+        )
         identity = str(is_identity).upper() == "YES"
         generated = str(is_generated).upper() == "ALWAYS"
         default = column_default if column_default else None

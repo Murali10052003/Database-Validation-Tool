@@ -9,13 +9,20 @@ from app.models.table import TableModel
 
 # Checks that read only names, columns or live data; every other check consumes
 # constraints, indexes, sequences, views, routines, triggers or partitions. Aggregates
-# read constraints too: they skip key columns.
-_NO_STRUCTURE_CHECKS = frozenset({"schema", "row_count", "null_count", "custom_query"})
+# read constraints too: they skip key columns. Full data comparison reads constraints only
+# (the primary/unique key), which needs_keys covers without the rest of the structure.
+_NO_STRUCTURE_CHECKS = frozenset({"schema", "row_count", "custom_query",
+                                  "full_data_compare"})
 
 
 def needs_structural(checks: list[str]) -> bool:
     """Whether any selected check needs structural (non-column) metadata."""
     return any(check not in _NO_STRUCTURE_CHECKS for check in checks)
+
+
+def needs_keys(checks: list[str]) -> bool:
+    """Whether a selected check needs only primary/unique key metadata."""
+    return "full_data_compare" in checks
 
 
 def load_scope(ctx):
@@ -83,6 +90,7 @@ async def refresh_scope(adapter, model: DatabaseModel, checks: list[str]) -> Dat
     consumes them.
     """
     structural = needs_structural(checks)
+    keys = needs_keys(checks)
     refreshed = model.model_copy(deep=True)
     for schema in refreshed.schemas:
         for table in schema.tables:
@@ -91,8 +99,9 @@ async def refresh_scope(adapter, model: DatabaseModel, checks: list[str]) -> Dat
                 raise ValueError(
                     f"Selected table missing or inaccessible: {schema.name}.{table.name}")
             table.columns = columns
-            if structural:
+            if structural or keys:
                 table.constraints = await adapter.get_constraints(schema.name, table.name)
+            if structural:
                 table.indexes = await adapter.get_indexes(schema.name, table.name)
         if not structural:
             continue

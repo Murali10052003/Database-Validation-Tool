@@ -27,4 +27,6 @@
 @keyframes run-progress-spin { to { transform: rotate(360deg); } }
 @media (max-width: 900px) { .run-progress__stages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; } }
 @media (max-width: 480px) { .run-progress__stages { grid-template-columns: minmax(0, 1fr); } }
-@media (prefers-reduced-motion: reduce) { .run-progress__spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .run-progress__spin { animation: none; } }.run-progress__execution--cancelled, .run-progress__outcome--cancelled { color: var(--warning-text); background: var(--warning-soft); }
+.run-progress__stage--cancelled .run-progress__stage-icon { color: var(--warning-text); background: var(--warning-soft); }
+.run-progress__cancel { margin-left: auto; }

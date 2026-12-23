@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import UTC, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from app.core.enums import ValidationProfile, ValidationStatus
 from app.models.database import DatabaseInfo
@@ -40,6 +41,8 @@ class ValidationSummary(BaseModel):
 
 
 class RunCoverage(BaseModel):
+    # Omitted from the JSON of standard runs, so their reports stay exactly as they were.
+    mode: Literal["standard", "full_data"] = "standard"
     discovery_mode: str = "full"
     source_inventory_id: str | None = None
     target_inventory_id: str | None = None
@@ -55,6 +58,22 @@ class RunCoverage(BaseModel):
     sample_limit: int | None = None
     checksum_limit: int
     snapshot_consistent: bool = False
+    # The user cancelled the run: the report holds only what was compared before it stopped.
+    # Omitted from the JSON of runs that finished, so their reports stay exactly as they were.
+    cancelled: bool = False
+    # A standard run that also compared every row. Omitted unless set, like ``cancelled``.
+    include_row_comparison: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_standard_mode(self, handler):  # noqa: ANN001, ANN202 - keeps the JSON schema
+        data = handler(self)
+        if data.get("mode") == "standard":
+            data.pop("mode", None)
+        if not data.get("cancelled"):
+            data.pop("cancelled", None)
+        if not data.get("include_row_comparison"):
+            data.pop("include_row_comparison", None)
+        return data
 
 
 class ValidationReport(BaseModel):
@@ -76,6 +95,19 @@ class ValidationReport(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     coverage: RunCoverage | None = None
+
+
+def report_mode(report: ValidationReport) -> Literal["standard", "full_data"]:
+    """How the report's run compared the data; reports saved before modes existed have no
+    coverage, so a full data result is what identifies them. A standard run that also compared
+    every row stays "standard"."""
+    if report.coverage is not None and report.coverage.mode == "full_data":
+        return "full_data"
+    if report.coverage is not None and report.coverage.include_row_comparison:
+        return "standard"
+    if any(result.full_compare is not None for result in report.results):
+        return "full_data"
+    return "standard"
 
 
 class ReportBuilder:

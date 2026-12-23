@@ -1,0 +1,13 @@
+﻿Status,Item,Target name,Area,Result,What was found,Rows in source,Rows in target,Rows that match,Different values,Missing in target,Only in target,Duplicate keys,Percent matching,Columns not compared,Notes,What to do
+Could not finish,HR.EMP.BONUS,,Empty values,The check could not finish. QueryError: SQLSTATE 42P01,,,,,,,,,,,,
+Differences found,HR.EMP,,Row counts,Row count mismatch: 100 vs 90,In the source: 100; In the target: 90,,,,,,,,,,,
+Differences found,q1,,Custom checks,The two results differ. The values are not shown in reports.,,,,,,,,,,,,
+Differences found,HR.BIG,,Row-level data comparison,10 different of 10.0M rows. Stopped early: Part 2 of 2 failed to compare.,,10000000,6000000,5999990,10,0,0,0,60.0,,,"Part of the table failed to compare. Run it again, or resume the run to redo only the failed parts. Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+Differences found,HR.CANCELLED,,Row-level data comparison,Stopped early: The run was cancelled before every row was compared.,,1000,1000,300,0,0,0,0,30.0,,,"The run was cancelled. Run it again, or resume it, to compare the rest."
+Differences found,HR.ORDERS,,Row-level data comparison,"1,204 different · 3 missing in target · 1 only in target of 48.2M rows",,48200000,48200001,48198793,1204,3,1,0,99.99,,The list of differing columns covers fewer changed rows than usual,"Some rows exist in only one database. Check the data load, the filters and the deletes that ran on either side. Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+"Matches, with notes",HR.DOCS,,Row-level data comparison,"All 1,000 rows match. 2 columns were not compared.",,1000,1000,1000,0,0,0,0,100.0,DOC (LOB column excluded (CLOB)); TSTZ (unsupported datatype (INTERVAL)),Text key sorted via national charset; no index-ordered scan,"Read the notes: the rows match, with some caveats."
+Cannot be checked,HR.NO_KEY,,Row-level data comparison,"No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check",,,,,,,,,,,,
+Not checked,HR.T,,Data fingerprints,Cap exceeded,,,,,,,,,,,,
+Matches,Source database,,Connection,Connection successful.,,,,,,,,,,,,
+Matches,HR,,Schemas,Matches.,,,,,,,,,,,,
+Matches,HR.CUSTOMERS,,Row-level data comparison,"All 1,000 rows match.",,1000,1000,1000,0,0,0,0,100.0,,,

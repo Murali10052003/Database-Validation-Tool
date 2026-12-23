@@ -6,12 +6,15 @@ import { useMemo, useState } from "react";
 import type { ValidationResult } from "../../api/types";
 import { CATEGORY_LABEL, categoryOf, filterChecks } from "./reportModel";
 import type { StatusFilter } from "./reportModel";
+import { nextActions, summaryLine } from "./fullCompareModel";
 import { CheckLinks, SourceTargetDiff, StatusPill } from "./parts";
 import { AlertIcon } from "../ui/icons";
 
 export function IssueRow({ result }: { result: ValidationResult }) {
   const name = result.source_object || result.target_object || result.check_id;
-  const nextAction = result.status === "ERROR"
+  const nextAction = result.full_compare
+    ? nextActions(result.full_compare, result.status)[0]
+    : result.status === "ERROR"
     ? "Investigate the execution error and required connectivity or permissions before rerunning."
     : result.status === "NOT_SUPPORTED"
       ? "Arrange an independent check or add validated datatype support; this check is not a pass."
@@ -33,6 +36,7 @@ export function IssueRow({ result }: { result: ValidationResult }) {
         )}
       </div>
       <SourceTargetDiff result={result} />
+      {result.full_compare && <p className="vr-diff__note"><strong>{summaryLine(result.full_compare)}</strong></p>}
       <p className="vr-next-action"><strong>Next action:</strong> {nextAction}</p>
       <CheckLinks result={result} />
     </li>

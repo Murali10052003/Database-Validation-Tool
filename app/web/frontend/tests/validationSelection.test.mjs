@@ -9,11 +9,21 @@ const model = await import(`data:text/javascript;base64,${Buffer.from(compiled).
 
 test("presets match supported backend checks", () => {
   assert.deepEqual(model.presetChecks("quick"), ["schema", "row_count"]);
-  assert.equal(model.presetChecks("standard").length, 11);
-  assert.equal(model.presetChecks("full").length, 14);
-  assert.equal(new Set(model.presetChecks("full")).size, 14);
-  assert.ok(model.presetChecks("full").includes("checksum"));
+  assert.equal(model.presetChecks("standard").length, 9);
   assert.ok(!model.presetChecks("standard").includes("checksum"));
+  assert.ok(!model.presetChecks("standard").includes("rules"));
+  assert.ok(!model.presetChecks("standard").includes("null_count"));
+});
+
+test("the data group offers row counts, aggregates and checksums; the null count check is gone", () => {
+  const data = model.CHECK_GROUPS.find(group => group.title === "Data");
+  assert.deepEqual(data.ids, ["row_count", "aggregate", "checksum"]);
+  assert.equal(model.FULL_DATA_CHECK_LABEL, "Full data comparison");
+  assert.ok(!model.VALIDATION_CHECKS.some(check => check.id === "null_count"));
+});
+
+test("a stored run that still lists a removed check keeps only the offered ones", () => {
+  assert.deepEqual(model.offeredChecks(["schema", "rules", "row_count", "null_count"]), ["schema", "row_count"]);
 });
 
 test("object tokens are trimmed and deduplicated without turning empty into a wildcard", () => {

@@ -2,7 +2,9 @@
 
 Compares schemas, tables and columns (type, length, precision, scale, nullability,
 defaults, identity/generated flags), honouring the mapping layer and identifier
-normalization. Emits :class:`ValidationResult` objects; overall roll-up is done by
+normalization. Oracle -> PostgreSQL types are judged directionally by
+:mod:`app.rules.type_rules` (PASS, WARNING or FAIL); every other pair is compared exactly.
+Emits :class:`ValidationResult` objects; overall roll-up is done by
 the report builder.
 """
 
@@ -26,11 +28,12 @@ from app.models.schema import SchemaModel
 from app.models.table import TableModel
 from app.normalization.defaults import normalize_default_expression
 from app.normalization.identifiers import normalize_identifier
+from app.rules import type_rules
+from app.rules.type_rules import difference
 
 # Logical types for which character length is meaningful.
 _LENGTH_TYPES = {LogicalType.STRING, LogicalType.FIXED_STRING}
 _DECIMAL_TYPE = LogicalType.DECIMAL
-_INTEGER_DIGITS = {LogicalType.SMALLINT: 4, LogicalType.INTEGER: 9, LogicalType.BIGINT: 18}
 
 
 class SchemaComparator:
@@ -47,6 +50,10 @@ class SchemaComparator:
         self._mapping = mapping
         self._source_type = source_type
         self._target_type = target_type
+        # Only Oracle -> PostgreSQL has directional rules; every other pair compares exactly.
+        self._directional = (
+            source_type == DatabaseType.ORACLE and target_type == DatabaseType.AZURE_POSTGRESQL
+        )
         self._target_caps = target_capabilities
         self._result_factory = result_factory
 
@@ -178,60 +185,61 @@ class SchemaComparator:
         self, src: ColumnModel, tgt: ColumnModel, src_fqn: str, tgt_fqn: str
     ) -> ValidationResult:
         differences: list[str] = []
+        warnings: list[str] = []
 
         unknown_type = LogicalType.UNKNOWN in {src.logical_type, tgt.logical_type}
-        numeric_compatible = (
-            self._source_type == DatabaseType.ORACLE
-            and self._target_type == DatabaseType.AZURE_POSTGRESQL
-            and src.logical_type == _DECIMAL_TYPE
-            and tgt.logical_type in _INTEGER_DIGITS
-            and src.scale == 0
-            and src.precision is not None
-            and 1 <= src.precision <= _INTEGER_DIGITS[tgt.logical_type]
-        )
-        if not unknown_type and not numeric_compatible and src.logical_type != tgt.logical_type:
-            differences.append(
-                f"type mismatch: {src.native_type} ({src.logical_type.value}) "
-                f"vs {tgt.native_type} ({tgt.logical_type.value})"
-            )
-        if src.logical_type in _LENGTH_TYPES and src.length != tgt.length:
-            differences.append(f"length mismatch: {src.length} vs {tgt.length}")
-        if src.logical_type == _DECIMAL_TYPE and not numeric_compatible:
-            if src.precision != tgt.precision:
-                differences.append(f"precision mismatch: {src.precision} vs {tgt.precision}")
-            if src.scale != tgt.scale:
-                differences.append(f"scale mismatch: {src.scale} vs {tgt.scale}")
-        datatype_issue = unknown_type or bool(differences)
+        assessment = None if unknown_type or not self._directional else type_rules.assess(src, tgt)
+        if assessment is None:
+            differences.extend(self._strict_type_differences(src, tgt, unknown_type))
+        elif assessment.verdict is type_rules.Verdict.FAIL:
+            differences.extend(assessment.notes)
+        elif assessment.verdict is type_rules.Verdict.WARNING:
+            warnings.extend(assessment.notes)
+        datatype_issue = unknown_type or bool(differences) or bool(warnings)
         if src.nullable != tgt.nullable:
-            differences.append(
-                f"nullable mismatch: {str(src.nullable).lower()} vs {str(tgt.nullable).lower()}"
-            )
+            differences.append(difference(
+                "nullable",
+                "allows NULL" if src.nullable else "is NOT NULL",
+                "allows NULL" if tgt.nullable else "is NOT NULL",
+            ))
 
         src_default = normalize_default_expression(src.default_expression)
         tgt_default = normalize_default_expression(tgt.default_expression)
         if src_default != tgt_default:
-            differences.append(f"default mismatch: {src_default!r} vs {tgt_default!r}")
+            differences.append(difference(
+                "default",
+                "no default" if src_default is None else repr(src_default),
+                "no default" if tgt_default is None else repr(tgt_default),
+            ))
 
         if src.is_identity != tgt.is_identity:
             if src.is_identity and not self._target_caps.identity_columns:
                 # Target cannot represent identity: informational, not a failure.
                 differences.append("identity not supported by target (informational)")
             else:
-                differences.append(
-                    f"identity mismatch: {src.is_identity} vs {tgt.is_identity}"
-                )
+                differences.append(difference(
+                    "identity",
+                    "is an identity column" if src.is_identity else "is not an identity column",
+                    "is an identity column" if tgt.is_identity else "is not an identity column",
+                ))
 
-        status = ValidationStatus.PASS if not differences else ValidationStatus.FAIL
-        severity = Severity.INFO if not differences else Severity.HIGH
         message = None
+        if differences:
+            status, severity = ValidationStatus.FAIL, Severity.HIGH
+        elif unknown_type:
+            status, severity = ValidationStatus.NOT_SUPPORTED, Severity.MEDIUM
+        elif warnings:
+            status, severity = ValidationStatus.WARNING, Severity.MEDIUM
+        else:
+            status, severity = ValidationStatus.PASS, Severity.INFO
         if unknown_type:
             message = (
                 f"incomplete datatype coverage: type compatibility not validated for "
                 f"{src.native_type} vs {tgt.native_type}"
             )
-            if not differences:
-                status = ValidationStatus.NOT_SUPPORTED
-                severity = Severity.MEDIUM
+            reason = src.extra.get("unknown_reason") or tgt.extra.get("unknown_reason")
+            if reason:
+                message += f" ({reason})"
         return ValidationResult(
             check_id=f"column:{src_fqn}",
             category=ValidationCategory.COLUMN,
@@ -242,11 +250,28 @@ class SchemaComparator:
             severity=severity,
             source_value=src.native_type,
             target_value=tgt.native_type,
-            differences=differences,
+            differences=[*differences, *warnings],
             message=message,
             classification="datatype" if datatype_issue else "column_attributes",
             validation_scope="Combined column datatype and attribute comparison",
         )
+
+    @staticmethod
+    def _strict_type_differences(
+        src: ColumnModel, tgt: ColumnModel, unknown_type: bool
+    ) -> list[str]:
+        """Exact comparison of type, length, precision and scale (no directional rule applies)."""
+        differences: list[str] = []
+        if not unknown_type and src.logical_type != tgt.logical_type:
+            differences.append(type_rules.type_difference(src, tgt))
+        if src.logical_type in _LENGTH_TYPES and src.length != tgt.length:
+            differences.append(difference("length", src.length, tgt.length))
+        if src.logical_type == _DECIMAL_TYPE:
+            if src.precision != tgt.precision:
+                differences.append(difference("precision", src.precision, tgt.precision))
+            if src.scale != tgt.scale:
+                differences.append(difference("scale", src.scale, tgt.scale))
+        return differences
 
     # -- helpers -----------------------------------------------------------
 

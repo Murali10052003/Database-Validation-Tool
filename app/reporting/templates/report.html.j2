@@ -1,0 +1,267 @@
+{#- Layout only: every word comes from the view (v) or from the shared wording (t). -#}
+{% macro icon(name) -%}
+<svg class="icon icon-{{ name }}" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+{%- if name == "check" %}<circle cx="10" cy="10" r="9"/><path d="M5.5 10.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+{%- elif name == "cross" %}<circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+{%- elif name == "alert" %}<path d="M10 1.5l9 16H1z"/><path d="M10 7.5v5M10 14.2v.1" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+{%- else %}<circle cx="10" cy="10" r="9"/><path d="M6 10h8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+{%- endif %}</svg>
+{%- endmacro %}
+{% macro status(s) -%}
+<span class="status tone-{{ s.tone }}">{{ icon(s.icon) }}<span>{{ s.label }}</span></span>
+{%- endmacro %}
+{% macro bar(table) -%}
+{%- if table.bar -%}
+<svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="{% for seg in table.bar %}{{ seg.label }} {{ seg.percent }}%{% if not loop.last %}, {% endif %}{% endfor %}">
+{%- for seg in table.bar %}<rect class="seg-{{ seg.kind }}" x="{{ seg.start }}" y="0" width="{{ seg.width }}" height="5"><title>{{ seg.label }}: {{ seg.percent }}%</title></rect>{% endfor -%}
+</svg>
+{%- endif -%}
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ v.title }} · {{ v.run.name }}</title>
+<style>
+:root { --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --muted:#64748b; --ink:#0f172a; --line:#e2e8f0; --soft:#f8fafc; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--soft); color:var(--ink); font:14px/1.5 system-ui,"Segoe UI",Arial,"Noto Sans JP","Yu Gothic",sans-serif; }
+main { max-width:1240px; margin:0 auto; padding:32px 24px 64px; }
+h1 { margin:0 0 4px; font-size:26px; }
+h2 { margin:36px 0 8px; font-size:18px; }
+h3 { margin:24px 0 4px; font-size:15px; }
+p { margin:4px 0 8px; }
+.sub { color:var(--muted); margin:0 0 16px; }
+.verdict { display:flex; gap:14px; align-items:center; padding:16px 18px; border-radius:12px; border:1px solid var(--line); background:#fff; border-left-width:6px; }
+.verdict strong { display:block; font-size:18px; }
+.verdict.tone-ok { border-left-color:var(--ok); } .verdict.tone-bad { border-left-color:var(--bad); }
+.verdict.tone-warn { border-left-color:var(--warn); } .verdict.tone-muted { border-left-color:var(--muted); }
+.verdict .icon { width:34px; height:34px; }
+.cards { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+.card { flex:1; min-width:130px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+.card b { display:block; font-size:24px; }
+.card span { color:var(--muted); font-size:12px; }
+.meta { display:grid; grid-template-columns:max-content 1fr; gap:2px 16px; margin:8px 0 0; color:#334155; }
+.meta dt { color:var(--muted); } .meta dd { margin:0; overflow-wrap:anywhere; }
+table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); font-size:13px; }
+th, td { padding:8px 10px; text-align:left; vertical-align:top; border-top:1px solid var(--line); overflow-wrap:break-word; }
+td.name { min-width:9em; overflow-wrap:anywhere; }
+td.result { min-width:16em; }
+.scroll { overflow-x:auto; }
+thead th { background:#f1f5f9; border-top:0; font-weight:600; }
+td.num { text-align:right; white-space:nowrap; } th.num { text-align:right; }
+td small, .muted { color:var(--muted); }
+.status { display:inline-flex; gap:6px; align-items:center; font-weight:600; white-space:nowrap; }
+.tone-ok { color:var(--ok); } .tone-bad { color:var(--bad); } .tone-warn { color:var(--warn); } .tone-muted { color:var(--muted); }
+.icon { flex:none; } .icon-check { fill:var(--ok); } .icon-cross { fill:var(--bad); }
+.icon-alert { fill:var(--warn); } .icon-dash { fill:var(--muted); }
+.bar { display:block; width:110px; height:10px; border-radius:3px; background:#e2e8f0; }
+.seg-match { fill:#22c55e; } .seg-different { fill:#dc2626; } .seg-missing { fill:#f59e0b; }
+.seg-only_in_target { fill:#7c3aed; } .seg-duplicate { fill:#64748b; } .seg-not_compared { fill:#cbd5e1; }
+.legend { display:flex; flex-wrap:wrap; gap:14px; margin:8px 0; font-size:12px; color:var(--muted); }
+.legend i { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:5px; vertical-align:-2px; }
+.i-match { background:#22c55e; } .i-different { background:#dc2626; } .i-missing { background:#f59e0b; }
+.i-only_in_target { background:#7c3aed; } .i-duplicate { background:#64748b; } .i-not_compared { background:#cbd5e1; }
+.table-block { margin-top:20px; padding:14px 16px; background:#fff; border:1px solid var(--line); border-radius:10px; }
+.table-block h3 { margin-top:0; }
+ul { margin:4px 0 8px; padding-left:20px; }
+.note { margin:6px 0; padding:8px 12px; border-radius:8px; background:#fff7ed; color:#7c2d12; }
+details { margin-top:36px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 16px; }
+summary { cursor:pointer; font-weight:600; font-size:16px; }
+details table { margin:8px 0 16px; font-size:12px; }
+.print-hint { color:var(--muted); font-size:12px; margin-top:32px; }
+@media (max-width:720px) { main { padding:16px 12px 40px; } .bar { width:90px; } }
+@media print {
+  body { background:#fff; } main { max-width:none; padding:0; }
+  .table-block, .card, .verdict { break-inside:avoid; }
+  h2 { break-after:avoid; } .print-hint { display:none; }
+  table, .table-block, details { border-color:#cbd5e1; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>{{ v.title }}</h1>
+  <p class="sub">{{ v.run.name }}</p>
+  <div class="verdict tone-{{ v.overall.tone }}" role="status">
+    {{ icon(v.overall.icon) }}
+    <div><strong>{{ v.overall.label }}</strong><span>{{ v.headline }}</span></div>
+  </div>
+  <div class="cards">
+    <div class="card"><b class="tone-ok">{{ v.summary.matches }}</b><span>{{ t.count_matches }}</span></div>
+    <div class="card"><b class="tone-bad">{{ v.summary.differences }}</b><span>{{ t.count_differences }}</span></div>
+    <div class="card"><b class="tone-warn">{{ v.summary.match_with_notes }}</b><span>{{ t.count_notes }}</span></div>
+    <div class="card"><b class="tone-muted">{{ v.summary.not_checked }}</b><span>{{ t.count_not_checked }}</span></div>
+    <div class="card"><b class="tone-bad">{{ v.summary.could_not_finish }}</b><span>{{ t.count_could_not_finish }}</span></div>
+  </div>
+  <dl class="meta">
+    <dt>{{ t.what_was_checked }}</dt><dd>{{ v.run.what_was_checked }}</dd>
+    {% if v.run.source_database %}<dt>{{ t.source_database }}</dt><dd>{{ v.run.source_database }}</dd>{% endif %}
+    {% if v.run.target_database %}<dt>{{ t.target_database }}</dt><dd>{{ v.run.target_database }}</dd>{% endif %}
+    {% if v.run.started %}<dt>{{ t.started }}</dt><dd>{{ v.run.started }}</dd>{% endif %}
+    {% if v.run.finished %}<dt>{{ t.finished }}</dt><dd>{{ v.run.finished }}</dd>{% endif %}
+    {% if v.run.took %}<dt>{{ t.took }}</dt><dd>{{ v.run.took }}</dd>{% endif %}
+    <dt>{{ t.generated }}</dt><dd>{{ v.run.generated }}</dd>
+  </dl>
+  {% if v.run.warning %}<p class="note">{{ v.run.warning }}</p>{% endif %}
+</header>
+
+{% if v.tables %}
+<section>
+  <h2>{{ t.section_tables }}</h2>
+  <div class="legend">{% for kind, label in legend %}<span><i class="i-{{ kind }}"></i>{{ label }}</span>{% endfor %}</div>
+  <div class="scroll">
+  <table>
+    <thead><tr>
+      <th>{{ t.col_status }}</th><th>{{ t.col_table }}</th><th class="num">{{ t.col_rows_source }}</th>
+      <th>{{ t.col_rows_match }}</th><th class="num">{{ t.col_different }}</th>
+      <th class="num">{{ t.col_missing }}</th><th class="num">{{ t.col_only_target }}</th><th>{{ t.col_result }}</th>
+    </tr></thead>
+    <tbody>
+    {% for item in v.tables %}
+      <tr>
+        <td>{{ status(item.status) }}</td>
+        <td class="name"><strong>{{ item.name }}</strong>{% if item.target_name %}<br><small>{{ item.target_name }}</small>{% endif %}</td>
+        <td class="num">{{ "{:,}".format(item.table.rows_in_source) }}</td>
+        <td>{{ bar(item.table) }}{% if item.table.percent_matching is not none %}<small>{{ item.table.percent_matching }}%</small>{% endif %}</td>
+        <td class="num">{{ "{:,}".format(item.table.different_values) }}</td>
+        <td class="num">{{ "{:,}".format(item.table.missing_in_target) }}</td>
+        <td class="num">{{ "{:,}".format(item.table.only_in_target) }}</td>
+        <td class="result">{{ item.result }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
+{% if v.areas and v.checks %}
+<section>
+  <h2>{{ t.section_areas }}</h2>
+  <table>
+    <thead><tr>
+      <th>{{ t.col_area }}</th><th>{{ t.col_what_it_checks }}</th><th class="num">{{ t.col_checked }}</th>
+      <th class="num">{{ t.count_matches }}</th><th class="num">{{ t.count_differences }}</th>
+      <th class="num">{{ t.count_notes }}</th><th class="num">{{ t.count_not_checked }}</th>
+      <th class="num">{{ t.count_could_not_finish }}</th>
+    </tr></thead>
+    <tbody>
+    {% for area in v.areas %}
+      <tr><td><strong>{{ area.area }}</strong></td><td>{{ area.what_it_checks }}</td>
+        <td class="num">{{ area.total }}</td><td class="num">{{ area.matches }}</td>
+        <td class="num">{{ area.differences }}</td><td class="num">{{ area.match_with_notes }}</td>
+        <td class="num">{{ area.not_checked }}</td><td class="num">{{ area.could_not_finish }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>{{ t.section_attention }}</h2>
+  {% if v.attention %}
+  <table>
+    <thead><tr><th>{{ t.col_status }}</th><th>{{ t.col_area }}</th><th>{{ t.col_item }}</th><th>{{ t.col_result }}</th></tr></thead>
+    <tbody>
+    {% for item in v.attention %}
+      <tr>
+        <td>{{ status(item.status) }}</td><td>{{ item.area }}</td>
+        <td class="name"><strong>{{ item.name }}</strong>{% if item.target_name %}<br><small>{{ item.target_name }}</small>{% endif %}</td>
+        <td>{{ item.result }}
+          {% if item.found_in_source is not none or item.found_in_target is not none %}
+          <br><small>{{ t.col_source_value }}: {{ item.found_in_source if item.found_in_source is not none else "–" }} · {{ t.col_target_value }}: {{ item.found_in_target if item.found_in_target is not none else "–" }}</small>
+          {% endif %}
+          {% for line in item.details %}<br><small>{{ line }}</small>{% endfor %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">{{ t.nothing_needs_attention }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% set with_detail = [] %}
+{% for item in v.tables %}
+  {% if item.table.rows_with_problems or item.table.notes or item.table.omitted_columns or item.table.stopped_early or item.table.differing_columns or item.table.next_steps %}{% if with_detail.append(item) %}{% endif %}{% endif %}
+{% endfor %}
+{% if with_detail %}
+<section>
+  <h2>{{ t.section_problem_rows }}</h2>
+  {% for item in with_detail %}
+  {% set tb = item.table %}
+  <div class="table-block">
+    <h3>{{ item.name }} {{ status(item.status) }}</h3>
+    <p>{{ tb.sentence }}</p>
+    {% if tb.stopped_early %}<p class="note">{{ tb.stopped_early }}</p>{% endif %}
+    {% if tb.key_note %}<p class="muted">{{ tb.key_note }}</p>{% endif %}
+    {% if tb.differing_columns %}
+      <p><strong>{{ t.col_differing }}</strong></p>
+      <ul>{% for col in tb.differing_columns %}<li>{{ col.name }}: {{ "{:,}".format(col.rows) }}</li>{% endfor %}</ul>
+      {% if tb.differing_columns_note %}<p class="muted">{{ tb.differing_columns_note }}</p>{% endif %}
+    {% endif %}
+    {% if tb.rows_with_problems %}
+      <table>
+        <thead><tr>
+          <th>{{ t.col_problem }}</th>
+          {% for column in (tb.key_columns or [t.col_key]) %}<th>{{ column }}</th>{% endfor %}
+          <th>{{ t.col_differing }}</th>
+        </tr></thead>
+        <tbody>
+        {% for row in tb.rows_with_problems[:row_limit] %}
+          <tr><td>{{ row.label }}</td>
+            {% for part in row.key %}<td>{{ part }}</td>{% endfor %}
+            <td>{{ row.columns | join(", ") }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if tb.rows_with_problems | length > row_limit %}
+        <p class="muted">{{ t.list_truncated_html.format(shown=row_limit, listed="{:,}".format(tb.rows_with_problems | length)) }}</p>
+      {% endif %}
+      {% if tb.list_note %}<p class="muted">{{ tb.list_note }}</p>{% endif %}
+    {% elif tb.problems_total %}<p class="muted">{{ t.nothing_listed }}</p>{% endif %}
+    {% if tb.omitted_columns %}
+      <p><strong>{{ t.col_omitted }}</strong></p>
+      <ul>{% for col in tb.omitted_columns %}<li>{{ col.name }}: {{ col.reason }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if tb.notes %}<p><strong>{{ t.col_notes }}</strong></p><ul>{% for note in tb.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+    {% if tb.next_steps %}<p><strong>{{ t.col_next }}</strong></p><ul>{% for step in tb.next_steps %}<li>{{ step }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>{{ t.section_not_checked }}</h2>
+  {% if v.not_checked %}
+  <table>
+    <thead><tr><th>{{ t.col_item }}</th><th>{{ t.col_what }}</th><th>{{ t.col_why }}</th></tr></thead>
+    <tbody>
+    {% for entry in v.not_checked %}
+      <tr><td><strong>{{ entry.item }}</strong><br><small>{{ entry.area }}</small></td><td>{{ entry.what }}</td><td>{{ entry.why }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">{{ t.nothing_not_checked }}</p>{% endif %}
+</section>
+
+<details>
+  <summary>{{ t.section_technical }}</summary>
+  <p class="muted">{{ t.technical_intro }}</p>
+  <table>
+    <thead><tr><th>{{ t.col_setting }}</th><th>{{ t.col_value }}</th></tr></thead>
+    <tbody>{% for label, value in technical %}<tr><th scope="row">{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% if technical_checks %}
+  <table>
+    <thead><tr>{% for header in technical_headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in technical_checks %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  {% endif %}
+</details>
+<p class="print-hint">{{ t.print_hint }}</p>
+</main>
+</body>
+</html>

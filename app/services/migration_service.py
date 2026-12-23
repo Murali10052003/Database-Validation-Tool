@@ -68,7 +68,9 @@ class MigrationService:
 
     # -- operations --------------------------------------------------------
 
-    def prepare_background_run(self, config: MigrationConfig, run_id: str) -> MigrationRun:
+    def prepare_background_run(self, config: MigrationConfig, run_id: str, *,
+                               resumed_from: str | None = None,
+                               resume_count: int = 0) -> MigrationRun:
         catalog = Catalog()
         if catalog.run_state(run_id) is not None:
             from app.services.run_log_service import RunAlreadyExistsError
@@ -76,7 +78,8 @@ class MigrationService:
             raise RunAlreadyExistsError("Run ID already exists")
         self._logs.start(run_id, config.migration.name, config.validation.profile.value, "queued")
         try:
-            catalog.start_run(run_id, config, status="queued")
+            catalog.start_run(run_id, config, status="queued", resumed_from=resumed_from,
+                              resume_count=resume_count)
         except BaseException:
             self._logs.finish(run_id, "failed")
             raise
@@ -113,6 +116,8 @@ class MigrationService:
         progress: ProgressCallback | None = None,
         run_id: str | None = None,
         prepared_run: MigrationRun | None = None,
+        resumed_from: str | None = None,
+        resume_count: int = 0,
     ) -> MigrationRun:
         """Run validation for ``config`` and persist a JSON report."""
         run = prepared_run or self.create(config, run_id)
@@ -124,7 +129,8 @@ class MigrationService:
             run.status = "running"
             catalog = Catalog()
             if prepared_run is None:
-                catalog.start_run(run.id, config)
+                catalog.start_run(run.id, config, resumed_from=resumed_from,
+                                  resume_count=resume_count)
             else:
                 catalog.activate_run(run.id)
                 self._logs.append(run.id, "info", "run", "started")
@@ -140,9 +146,10 @@ class MigrationService:
                 run.report = report
                 catalog.update_run_config(run.id, config)
                 run.report_path = self._reports.save_json(report)
-                catalog.finish_run(run.id, report)
+                cancelled = report.coverage is not None and report.coverage.cancelled
+                catalog.finish_run(run.id, report, cancelled=cancelled)
             run.status = report.overall_status.value
-            self._logs.finish(run.id, "completed", run.status)
+            self._logs.finish(run.id, "cancelled" if cancelled else "completed", run.status)
         except BaseException as exc:
             if not started:
                 raise

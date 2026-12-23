@@ -25,6 +25,7 @@ export type DisplayCategoryId =
   | "nullCounts"
   | "aggregates"
   | "checksums"
+  | "fullData"
   | "integrity";
 
 export type DetailTabId = "structure" | "data" | "integrity" | "execution";
@@ -71,6 +72,7 @@ export const CATEGORY_META: CategoryMeta[] = [
   { id: "nullCounts", label: "NULL Counts", tab: "data", description: "Per-column NULL counts" },
   { id: "aggregates", label: "Aggregates", tab: "data", description: "Numeric aggregates" },
   { id: "checksums", label: "Checksums", tab: "data", description: "Checksums subject to configured cap" },
+  { id: "fullData", label: "Row-level data comparison", tab: "data", description: "Row-by-row comparison by primary key" },
   { id: "integrity", label: "Referential Integrity", tab: "integrity", description: "Orphan-row checks" },
 ];
 
@@ -94,6 +96,7 @@ const DETAIL_LABEL: Record<DisplayCategoryId, string> = {
   nullCounts: "NULL count",
   aggregates: "Aggregate",
   checksums: "Checksum",
+  fullData: "Table",
   integrity: "Referential integrity",
 };
 
@@ -147,6 +150,8 @@ export function categoryOf(r: ValidationResult): DisplayCategoryId {
       return "aggregates";
     case "CHECKSUM":
       return "checksums";
+    case "FULL_DATA":
+      return "fullData";
     case "REFERENTIAL_INTEGRITY":
       return "integrity";
     default:

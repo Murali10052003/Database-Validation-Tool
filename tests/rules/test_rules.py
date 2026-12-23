@@ -36,6 +36,15 @@ def test_unknown_type_flagged() -> None:
     assert "DATA" in results[0].source_object
 
 
+def test_unknown_type_flag_includes_the_reason_when_the_mapping_gives_one() -> None:
+    table = TableModel(
+        schema_name="HR", name="EMP",
+        columns=[_col("DOC", LogicalType.UNKNOWN, extra={"unknown_reason": "external file"})],
+    )
+    (result,) = check_type_compatibility(_model(table), DatabaseType.AZURE_POSTGRESQL)
+    assert "(external file)" in result.differences[0]
+
+
 def test_identifier_length_flagged_for_postgres() -> None:
     long_name = "a" * 70  # exceeds PostgreSQL's 63-char limit
     table = TableModel(schema_name="HR", name=long_name, columns=[_col("ok")])

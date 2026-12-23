@@ -4,6 +4,8 @@ import pytest
 
 from app.core.config import MigrationConfig, Settings
 from app.core.enums import DatabaseType
+from app.models.schema import SchemaModel
+from app.models.table import TableModel
 from app.services.migration_service import MigrationService
 from app.services.run_log_service import RunLogService
 from tests.conftest import MockAdapter
@@ -29,7 +31,8 @@ async def test_quick_run_manifest_and_events(tmp_path, monkeypatch, oracle_conn_
     config = MigrationConfig(migration={"name": "quick"}, source=oracle_conn_config, target=pg_conn_config,
                              validation={"profile": "quick"})
     settings = Settings(report_dir=tmp_path, run_log_dir=tmp_path / "logs")
-    monkeypatch.setattr(adapter_factory, "create", lambda connection: MockAdapter(DatabaseType.ORACLE, []))
+    schema = SchemaModel(name="HR", tables=[TableModel(schema_name="HR", name="T")])
+    monkeypatch.setattr(adapter_factory, "create", lambda connection: MockAdapter(DatabaseType.ORACLE, [schema]))
     run = await MigrationService(settings).run_validation(config)
     assert run.report.coverage.not_reached_stages == []
     assert "checksum" in run.report.coverage.not_selected_stages

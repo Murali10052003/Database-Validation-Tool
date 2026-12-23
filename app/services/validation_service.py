@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from app.adapters.factory import adapter_factory
 from app.core.config import MigrationConfig
-from app.core.enums import ValidationProfile
+from app.core.enums import ValidationProfile, ValidationStatus
 from app.core.logging import get_logger
 from app.mapping.mapping_resolver import MappingResolver
 from app.models.database import DatabaseInfo, DatabaseModel
@@ -59,15 +59,32 @@ class ValidationService:
             source_type=config.source.type,
             target_type=config.target.type,
             target_capabilities=target_adapter.capabilities(),
+            run_id=migration_id,
         )
+        mode = config.validation.mode
+        row_comparison = config.validation.include_row_comparison
 
         from app.core.catalog import Catalog
 
         start = time.perf_counter()
         try:
             catalog = Catalog()
+            if config.validation.uses_row_comparison:
+                from app.core.catalog import identity
+
+                source_id, target_id = identity(config.source), identity(config.target)
+                ctx.throughput_sink = lambda workers, rate: catalog.record_throughput(
+                    source_id, target_id, workers, rate)
             if catalog.run_state(migration_id) is not None:
-                stages = self._engine.selected_stages(profile, config.validation.selected_checks)
+                if config.validation.uses_row_comparison:
+                    ctx.checkpoint_sink = lambda table, rows: catalog.save_checkpoints(
+                        migration_id, table, rows)
+                    lineage = catalog.run_lineage(migration_id)
+                    if lineage and lineage["resumed_from"]:
+                        ctx.resume_checkpoints = catalog.checkpoints(lineage["resumed_from"])
+                        ctx.resume_count = lineage["resume_count"]
+                stages = self._engine.selected_stages(
+                    profile, config.validation.selected_checks, mode, row_comparison)
                 catalog.plan_stages(migration_id, stages)
                 ctx.result_sink = lambda stage, result: catalog.record_result(
                     migration_id, stage, result,
@@ -90,11 +107,13 @@ class ValidationService:
             target=self._info_from_model(ctx.target_model, config, target=True),
             duration_ms=duration_ms,
         )
-        selected = self._engine.selected_stages(profile, config.validation.selected_checks)
+        selected = self._engine.selected_stages(
+            profile, config.validation.selected_checks, mode, row_comparison)
         report.run_id = migration_id
         report.started_at = started_at
         report.finished_at = datetime.now(UTC)
         report.coverage = RunCoverage(
+            mode=mode,
             discovery_mode=config.discovery_mode,
             source_inventory_id=config.source_inventory_id,
             target_inventory_id=config.target_inventory_id,
@@ -102,7 +121,8 @@ class ValidationService:
             metadata_warning=("Saved metadata was reused and may be stale; data checks were live."
                               if config.discovery_mode == "reuse" else None),
             selected_stages=selected,
-            not_selected_stages=[
+            # The FULL profile's checks are not "skipped" by a mode that never offers them.
+            not_selected_stages=[] if mode == "full_data" else [
                 stage for stage in self._engine.selected_stages(ValidationProfile.FULL)
                 if stage not in selected
             ],
@@ -116,7 +136,11 @@ class ValidationService:
             ])),
             schema_options=config.validation.schema_options.model_dump(),
             checksum_limit=config.validation.data.chunk_size,
+            cancelled=ctx.cancelled,
+            include_row_comparison=row_comparison,
         )
+        if ctx.cancelled and report.overall_status == ValidationStatus.PASS:
+            report.overall_status = ValidationStatus.WARNING  # a cancelled run is never a PASS
         return report
 
     @staticmethod

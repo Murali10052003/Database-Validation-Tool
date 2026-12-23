@@ -1,4 +1,4 @@
-"""Single-scan table profiling shared by the row-count, NULL-count and aggregate checks.
+"""Single-scan table profiling shared by the row-count and aggregate checks.
 
 Instead of one full scan per check (and one per numeric column), each table is scanned
 once per side for exactly the measurements the *selected* checks need. Tables are
@@ -10,14 +10,12 @@ labelling what it could not measure exactly:
 
 1. retry over primary-key ranges (exact; each range has its own time limit);
 2. exact row count on its own, then the database statistics estimate (WARNING, never PASS);
-3. NULL counts from statistics (WARNING); aggregates have no estimate and are reported
-   as timed out.
+   aggregates have no estimate and are reported as timed out.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from dataclasses import dataclass, field, replace
 
 from app.adapters._profile import (
@@ -35,7 +33,7 @@ from app.core.exceptions import QueryTimeoutError
 from app.core.logging import get_logger
 from app.models.constraint import ConstraintType
 from app.models.table import TableModel
-from app.validators._columns import aggregate_columns, null_count_columns
+from app.validators._columns import aggregate_columns
 from app.validators._target_lookup import TargetLookup
 from app.validators.base import ValidationContext
 
@@ -44,6 +42,7 @@ logger = get_logger(__name__)
 _KEY_TYPES = frozenset(
     {LogicalType.SMALLINT, LogicalType.INTEGER, LogicalType.BIGINT, LogicalType.DECIMAL}
 )
+CLOSE_TIMEOUT_SECONDS = 10.0
 _NO_STATISTICS = (
     "no database statistics are available to estimate it (gather statistics, for example ANALYZE)"
 )
@@ -56,12 +55,9 @@ class ProfileOutcome:
     row_count: int | None = None
     row_count_estimated: bool = False
     row_count_error: Exception | None = None
-    null_counts: dict[str, int] = field(default_factory=dict)
-    null_estimated: set[str] = field(default_factory=set)
-    null_error: Exception | None = None
     aggregates: dict[str, dict] = field(default_factory=dict)
     aggregate_errors: dict[str, Exception] = field(default_factory=dict)
-    # Set when NULL/aggregate scans were skipped because the table is above the size limit.
+    # Set when aggregate scans were skipped because the table is above the size limit.
     skipped_reason: str | None = None
     mode: str = "single_scan"  # single_scan | chunked | fallback | isolated
 
@@ -106,12 +102,6 @@ def plan_jobs(ctx: ValidationContext) -> list[TableJob]:
             if target is None:
                 continue
             target_schema, _target_name, target_model = target
-            nulls = [
-                (src, tgt) for src, tgt, zero in
-                (null_count_columns(ctx, schema.name, table, lookup, target_model)
-                 if "null_count" in selected else [])
-                if not zero
-            ]
             aggregates = (
                 aggregate_columns(ctx, schema.name, table, lookup, target_model)
                 if "aggregate" in selected else []
@@ -119,10 +109,8 @@ def plan_jobs(ctx: ValidationContext) -> list[TableJob]:
             count = "row_count" in selected
             jobs.append(TableJob(
                 schema.name, table, target_schema, target_model,
-                ProfileRequest(count, tuple(s for s, _ in nulls),
-                               tuple(c.name for c, _ in aggregates)),
-                ProfileRequest(count, tuple(t for _, t in nulls),
-                               tuple(t for _, t in aggregates)),
+                ProfileRequest(count, tuple(c.name for c, _ in aggregates)),
+                ProfileRequest(count, tuple(t for _, t in aggregates)),
             ))
     return jobs
 
@@ -131,7 +119,12 @@ def plan_jobs(ctx: ValidationContext) -> list[TableJob]:
 
 
 class ProfileRunner:
-    """Runs table jobs concurrently on a bounded set of source/target connection pairs."""
+    """Runs table jobs concurrently on dedicated source/target connection pairs.
+
+    The main pair belongs to the validators and is never queued while dedicated pairs exist.
+    When none can be opened, the jobs run strictly one at a time on the main pair and
+    :meth:`start` returns only after all of them finished, so no other work shares it.
+    """
 
     def __init__(self, ctx: ValidationContext, jobs: list[TableJob]) -> None:
         self._ctx = ctx
@@ -140,17 +133,28 @@ class ProfileRunner:
         self._pairs: asyncio.Queue[tuple[DatabaseAdapter, DatabaseAdapter]] = asyncio.Queue()
         self._extra: list[DatabaseAdapter] = []
         self.tasks: dict[tuple[str, str], asyncio.Task[JobOutcome]] = {}
+        self.serial_fallback = False
+        self._main_pair_interrupted = False
 
     async def start(self) -> dict[tuple[str, str], asyncio.Task[JobOutcome]]:
-        self._pairs.put_nowait((self._ctx.source_adapter, self._ctx.target_adapter))
-        workers = max(1, min(self._data.parallel_workers, len(self._jobs)))
-        for _ in range(workers - 1):
-            if not await self._add_pair():
-                break
+        if self._jobs:
+            wanted = max(1, min(self._data.parallel_workers, len(self._jobs)))
+            opened = 0
+            while opened < wanted and await self._add_pair():
+                opened += 1
+            if opened == 0:
+                self.serial_fallback = True
+                logger.warning(
+                    "profile_main_pair_fallback",
+                    extra={"reason": "no dedicated profiling connections could be opened"},
+                )
+                self._pairs.put_nowait((self._ctx.source_adapter, self._ctx.target_adapter))
         for job in self._jobs:
             self.tasks[profile_key(job.schema, job.table.name)] = asyncio.create_task(
                 self._run(job)
             )
+        if self.serial_fallback:
+            await asyncio.gather(*self.tasks.values(), return_exceptions=True)
         return self.tasks
 
     async def _add_pair(self) -> bool:
@@ -168,8 +172,7 @@ class ProfileRunner:
         except Exception as exc:  # e.g. the database refuses more connections
             logger.warning("profile_worker_unavailable", extra={"error": str(exc)})
             for adapter in created:
-                with contextlib.suppress(Exception):
-                    await adapter.close()
+                await _close_adapter(adapter)
             return False
         self._extra.extend(created)
         self._pairs.put_nowait((extra_source, extra_target))
@@ -187,18 +190,34 @@ class ProfileRunner:
                               job.target_request, self._data),
             )
             return JobOutcome(source, target)
+        except asyncio.CancelledError:
+            if self.serial_fallback:
+                self._main_pair_interrupted = True
+            raise
         finally:
             self._pairs.put_nowait((source_adapter, target_adapter))
 
     async def close(self) -> None:
+        """Cancel and await every job, close the dedicated pairs, reset an interrupted main pair."""
         for task in self.tasks.values():
             if not task.done():
                 task.cancel()
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)
-        for adapter in self._extra:
-            with contextlib.suppress(Exception):
-                await adapter.close()
-        self._extra.clear()
+        extra, self._extra = self._extra, []
+        for adapter in extra:
+            await _close_adapter(adapter)
+        if self._main_pair_interrupted:
+            # A cancelled scan can leave a half-read cursor; adapters reconnect lazily.
+            self._main_pair_interrupted = False
+            await _close_adapter(self._ctx.source_adapter)
+            await _close_adapter(self._ctx.target_adapter)
+
+
+async def _close_adapter(adapter: DatabaseAdapter) -> None:
+    try:
+        await asyncio.wait_for(adapter.close(), CLOSE_TIMEOUT_SECONDS)
+    except Exception as exc:  # includes the close timeout
+        logger.warning("profile_adapter_close_failed", extra={"error": repr(exc)})
 
 
 async def ensure_profiles(
@@ -238,14 +257,14 @@ async def _profile_side(
         return outcome
     name = table.name
     limit = data.max_table_rows_for_column_checks
-    if limit and (request.null_columns or request.aggregate_columns):
+    if limit and request.aggregate_columns:
         estimate = await _estimate(adapter, schema, name)
         if estimate is not None and estimate > limit:
             outcome.skipped_reason = (
                 f"table has about {estimate:,} rows (statistics), above the "
                 f"max_table_rows_for_column_checks limit of {limit:,}"
             )
-            request = replace(request, null_columns=(), aggregate_columns=())
+            request = replace(request, aggregate_columns=())
             if request.empty:
                 return outcome
 
@@ -267,9 +286,6 @@ async def _profile_side(
 def _fill(outcome: ProfileOutcome, profile: TableProfile, request: ProfileRequest) -> None:
     if request.count:
         outcome.row_count = profile.row_count
-    outcome.null_counts = {
-        c: profile.null_counts[c] for c in request.null_columns if c in profile.null_counts
-    }
     outcome.aggregates = {
         c: profile.aggregates[c] for c in request.aggregate_columns if c in profile.aggregates
     }
@@ -315,22 +331,6 @@ async def _after_timeout(
                 )
         except Exception as exc:
             outcome.row_count_error = exc
-
-    if request.null_columns:
-        estimates: dict[str, int] = {}
-        if estimates_allowed:
-            with contextlib.suppress(Exception):
-                estimates = await adapter.get_null_count_estimates(
-                    schema, name, list(request.null_columns)
-                )
-        if estimates_allowed and set(request.null_columns) <= estimates.keys():
-            outcome.null_counts = {c: estimates[c] for c in request.null_columns}
-            outcome.null_estimated = set(request.null_columns)
-        else:
-            outcome.null_error = (
-                QueryTimeoutError(f"{timeout_error}; {_NO_STATISTICS}")
-                if estimates_allowed else timeout_error
-            )
 
     for column in request.aggregate_columns:
         outcome.aggregate_errors[column] = timeout_error
@@ -410,8 +410,6 @@ async def _isolate(
         except Exception as exc:
             if request.count:
                 outcome.row_count_error = exc
-            if request.null_columns:
-                outcome.null_error = exc
         else:
             _fill(outcome, profile, base)
     for column in request.aggregate_columns:

@@ -1,0 +1,43 @@
+.connections-page { padding-bottom: 32px; }
+.connections-page__intro h2 { font-size: 20px; display: flex; align-items: center; gap: 8px; }
+.connections-page__intro p { margin: 4px 0 0; color: var(--text-2); }
+.connections-page__count { padding: 1px 8px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 12px; font-weight: 600; }
+
+.connection-slots { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); align-items: stretch; }
+.connection-slots__arrow { display: grid; place-items: center; color: var(--muted); }
+.connection-slot { display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); transition: box-shadow .2s; }
+.connection-slot--source { border-top: 3px solid var(--teal); }
+.connection-slot--target { border-top: 3px solid var(--primary); }
+.connection-slot.is-filled { animation: slot-filled 1s ease-out; }
+@keyframes slot-filled { from { box-shadow: 0 0 0 5px var(--primary-soft), var(--shadow); } }
+.connection-slot > header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.connection-slot > header > div { flex: 1; min-width: 0; }
+.connection-slot h3 { font-size: 15px; overflow-wrap: anywhere; }
+.connection-slot__eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.connection-slot--source .connection-slot__eyebrow { color: var(--teal); }
+.connection-slot--target .connection-slot__eyebrow { color: var(--primary); }
+.connection-slot dl { margin: 0; font-size: 13px; }
+.connection-slot dl > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); border-bottom: 1px solid var(--border); }
+.connection-slot dl > div:last-child { border-bottom: 0; }
+.connection-slot dt { padding: 7px 16px; background: var(--surface-2); color: var(--muted); }
+.connection-slot dd { margin: 0; padding: 7px 16px; overflow-wrap: anywhere; }
+.connection-slot.is-filled dd { animation: slot-value .9s ease-out; }
+@keyframes slot-value { from { background: var(--warning-soft); } }
+.connection-slot__note { display: flex; align-items: center; gap: 8px; margin: auto 0 0; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 var(--radius) var(--radius); color: var(--muted); font-size: 12px; }
+.connection-slot.is-empty { align-items: center; justify-content: center; gap: 6px; min-height: 260px; padding: 24px; text-align: center; border-style: dashed; border-width: 1.5px; background: var(--surface-2); box-shadow: none; }
+.connection-slot__empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.connection-slot--source .connection-slot__empty-icon { background: var(--teal-soft); color: var(--teal); }
+.connection-slot--target .connection-slot__empty-icon { background: var(--primary-soft); color: var(--primary); }
+.connection-slot__hint { max-width: 320px; margin: 0; color: var(--muted); font-size: 13px; }
+
+.connections-page__bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin-top: auto; padding: 12px 30px; background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 20px rgba(16, 24, 40, .06); }
+.connections-page__pair { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.pair-pill { padding: 4px 10px; border-radius: 999px; background: var(--surface-3); color: var(--muted); font-size: 12px; }
+.pair-pill--source { background: var(--teal-soft); color: var(--teal); font-weight: 600; }
+.pair-pill--target { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.connections-page__bar .btn[aria-disabled=true] { opacity: .55; cursor: not-allowed; }
+@media (max-width: 1000px) {
+  .connection-slots { grid-template-columns: minmax(0, 1fr); }
+  .connection-slots__arrow { transform: rotate(90deg); padding: 6px 0; }
+}
+@media (max-width: 560px) { .connections-page__bar { padding: 10px 16px; flex-wrap: wrap; } }

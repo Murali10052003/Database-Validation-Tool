@@ -2,7 +2,9 @@
 
 A :class:`TypeNormalizer` maps a database's native type name to a canonical
 :class:`~app.core.enums.LogicalType` using a YAML mapping file. Exact numeric
-precision and scale are preserved; directional compatibility belongs to comparison.
+precision and scale are preserved, and so are the fractional-second digits of
+timestamp and interval types (kept in ``precision``); directional compatibility
+belongs to comparison (:mod:`app.rules.type_rules`).
 """
 
 from __future__ import annotations
@@ -17,9 +19,14 @@ from pydantic import BaseModel, ConfigDict
 from app.core.enums import DatabaseType, LogicalType
 from app.core.exceptions import ConfigurationError
 
-_TYPE_NAME = re.compile(r"^\s*([A-Za-z0-9_ ]+?)\s*(?:\(.*\))?\s*$")
+_SIZE_GROUP = re.compile(r"\([^()]*\)")
 
 _DEFAULT_MAPPING_DIR = Path("config/type_mappings")
+
+# Logical types whose ``precision`` is the number of fractional-second digits.
+FRACTIONAL_TYPES = frozenset(
+    {LogicalType.TIMESTAMP, LogicalType.TIMESTAMP_TZ, LogicalType.INTERVAL}
+)
 
 
 class NormalizedType(BaseModel):
@@ -38,18 +45,33 @@ class NormalizedType(BaseModel):
 
 
 def _base_type_name(native_type: str) -> str:
-    """Extract the bare type name, dropping any ``(...)`` size qualifier."""
-    match = _TYPE_NAME.match(native_type or "")
-    name = match.group(1) if match else (native_type or "")
-    return name.strip().upper()
+    """The bare type name: every ``(...)`` group removed wherever it is, whitespace collapsed.
 
+    ``TIMESTAMP(6) WITH TIME ZONE`` -> ``TIMESTAMP WITH TIME ZONE`` and
+    ``INTERVAL DAY(2) TO SECOND(6)`` -> ``INTERVAL DAY TO SECOND``.
+    """
+    name = native_type or ""
+    previous = None
+    while previous != name:  # nested groups come off from the inside out
+        previous = name
+        name = _SIZE_GROUP.sub(" ", name)
+    return " ".join(name.split()).upper()
+
+
+base_type_name = _base_type_name
 
 class TypeNormalizer:
     """Normalizes native type names to logical types for one database."""
 
-    def __init__(self, type_map: dict[str, LogicalType], database_type: str) -> None:
+    def __init__(
+        self,
+        type_map: dict[str, LogicalType],
+        database_type: str,
+        unknown_reasons: dict[str, str] | None = None,
+    ) -> None:
         self._type_map = type_map
         self.database_type = database_type
+        self._unknown_reasons = unknown_reasons or {}
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> TypeNormalizer:
@@ -68,7 +90,11 @@ class TypeNormalizer:
                 raise ConfigurationError(
                     f"Unknown logical type '{logical}' for '{native}' in {p}"
                 ) from exc
-        return cls(type_map, db)
+        reasons = {
+            str(native).strip().upper(): str(reason).strip()
+            for native, reason in (data.get("unknown_reasons") or {}).items()
+        }
+        return cls(type_map, db, reasons)
 
     @classmethod
     @functools.cache
@@ -97,13 +123,24 @@ class TypeNormalizer:
         length: int | None = None,
         precision: int | None = None,
         scale: int | None = None,
+        fractional_digits: int | None = None,
     ) -> NormalizedType:
-        """Return the canonical type for a native type + size qualifiers."""
+        """Return the canonical type for a native type + size qualifiers.
+
+        ``fractional_digits`` is the fractional-second precision of timestamp and interval
+        types (Oracle ``data_scale``, PostgreSQL ``datetime_precision``); it comes back as
+        ``precision``.
+        """
         base = _base_type_name(native_type)
         logical = self._type_map.get(base, LogicalType.UNKNOWN)
         # Character-length only matters for string types.
         norm_length = length if logical in {LogicalType.STRING, LogicalType.FIXED_STRING} else None
-        norm_precision = precision if logical == LogicalType.DECIMAL else None
+        if logical == LogicalType.DECIMAL:
+            norm_precision = precision
+        elif logical in FRACTIONAL_TYPES:
+            norm_precision = fractional_digits
+        else:
+            norm_precision = None
         norm_scale = scale if logical == LogicalType.DECIMAL else None
         return NormalizedType(
             logical_type=logical,
@@ -111,6 +148,14 @@ class TypeNormalizer:
             precision=norm_precision,
             scale=norm_scale,
         )
+
+    def unknown_reason(self, native_type: str) -> str | None:
+        """Why a deliberately unmapped native type has no logical type, if the YAML says so."""
+        base = _base_type_name(native_type)
+        if self._type_map.get(base, LogicalType.UNKNOWN) is not LogicalType.UNKNOWN:
+            return None
+        return self._unknown_reasons.get(base)
+
 
 def _mapping_candidates(database_type: DatabaseType) -> list[str]:
     """Ordered list of mapping file stems to try for a database type."""

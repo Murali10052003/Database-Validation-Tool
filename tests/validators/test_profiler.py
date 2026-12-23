@@ -17,13 +17,12 @@ from app.models.database import DatabaseModel
 from app.models.schema import SchemaModel
 from app.models.table import TableModel
 from app.validators.aggregate import AggregateValidator
-from app.validators.null_count import NullCountValidator
 from app.validators.profiling import job_outcome
 from app.validators.row_count import RowCountValidator
 from tests.conftest import MockAdapter
 from tests.validators.test_data_validators import _ctx
 
-ALL = ("row_count", "null_count", "aggregate")
+ALL = ("row_count", "aggregate")
 
 
 class Tracker:
@@ -33,17 +32,17 @@ class Tracker:
 
 
 class FakeDb(MockAdapter):
-    """A table of ``rows`` ids (1..rows); AMT equals the id; the first ``null_rows`` are NULL."""
+    """A table of ``rows`` ids (1..rows); AMT equals the id."""
 
-    def __init__(self, db_type, *, rows=100, null_rows=0, scan_timeout=False,
+    def __init__(self, db_type, *, rows=100, scan_timeout=False,
                  chunk_timeout=False, count_times_out=False, row_estimate=None,
-                 null_estimates=None, key_range=(1, 100), aggregate_error=None,
+                 key_range=(1, 100), aggregate_error=None,
                  delay=0.0, tracker=None) -> None:
         super().__init__(db_type, [])
-        self.rows, self.null_rows = rows, null_rows
+        self.rows = rows
         self.scan_timeout, self.chunk_timeout = scan_timeout, chunk_timeout
         self.count_times_out = count_times_out
-        self.row_estimate, self.null_estimates = row_estimate, null_estimates or {}
+        self.row_estimate = row_estimate
         self.key_range, self.aggregate_error = key_range, aggregate_error
         self.delay, self.tracker = delay, tracker
         self.profile_calls: list[tuple[ProfileRequest, KeyRange | None]] = []
@@ -72,8 +71,6 @@ class FakeDb(MockAdapter):
                     if key_range and key_range.high is not None else self.rows + 1)
             ids = list(range(low, max(low, high)))
             profile = TableProfile(row_count=len(ids))
-            for column in request.null_columns:
-                profile.null_counts[column] = sum(1 for i in ids if i <= self.null_rows)
             for column in request.aggregate_columns:
                 profile.aggregates[column] = {
                     "min": min(ids) if ids else None, "max": max(ids) if ids else None,
@@ -90,9 +87,6 @@ class FakeDb(MockAdapter):
 
     async def get_row_count_estimate(self, schema, table):
         return self.row_estimate
-
-    async def get_null_count_estimates(self, schema, table, columns):
-        return {c: self.null_estimates[c] for c in columns if c in self.null_estimates}
 
     async def get_key_range(self, schema, table, column):
         self.key_range_calls += 1
@@ -138,8 +132,7 @@ def _pair(**overrides):
 
 
 async def _run(ctx):
-    validators = {"row_count": RowCountValidator(), "null_count": NullCountValidator(),
-                  "aggregate": AggregateValidator()}
+    validators = {"row_count": RowCountValidator(), "aggregate": AggregateValidator()}
     results = {key: await validators[key].validate(ctx) for key in ALL if key in ctx.selected_checks}
     outcome = await job_outcome(ctx, "HR", "T1")
     await ctx.close_profiling()
@@ -155,11 +148,9 @@ def _statuses(results):
 
 @pytest.mark.parametrize(("selected", "expected"), [
     (("row_count",), ProfileRequest(count=True)),
-    # ID is NOT NULL on both sides, so it is never scanned for NULLs
-    (("null_count",), ProfileRequest(null_columns=("AMT", "NAME"))),
     # ID is a key column, NAME is not numeric
     (("aggregate",), ProfileRequest(aggregate_columns=("AMT",))),
-    (ALL, ProfileRequest(True, ("AMT", "NAME"), ("AMT",))),
+    (ALL, ProfileRequest(True, ("AMT",))),
 ])
 async def test_the_scan_asks_only_for_what_the_selected_checks_need(selected, expected):
     source, target = _pair()
@@ -169,10 +160,9 @@ async def test_the_scan_asks_only_for_what_the_selected_checks_need(selected, ex
     assert all(r.status == ValidationStatus.PASS for value in results.values() for r in value)
 
 
-async def test_all_three_checks_share_one_scan_per_side_instead_of_2_plus_k():
+async def test_both_checks_share_one_scan_per_side_instead_of_one_per_check():
     source, target = _pair()
     source.get_numeric_aggregates = _forbid
-    source.get_null_counts = _forbid
     await _run(_setup(source, target))
     assert len(source.profile_calls) == 1 and len(target.profile_calls) == 1
 
@@ -181,37 +171,15 @@ async def _forbid(*args, **kwargs):
     raise AssertionError("per-check query used instead of the shared scan")
 
 
-async def test_columns_not_null_on_both_sides_need_no_scan_at_all():
-    source, target = _pair()
-    ctx = _setup(source, target, ("null_count",), nullable=False)
-    results, _ = await _run(ctx)
-    assert source.profile_calls == [] and target.profile_calls == []
-    assert all(r.status == ValidationStatus.PASS for r in results["null_count"])
-    assert all("NOT NULL" in r.validation_scope for r in results["null_count"])
-    assert all((r.source_value, r.target_value) == (0, 0) for r in results["null_count"])
-
-
-async def test_a_nullable_target_still_gets_scanned_when_the_source_is_not_null():
-    source, target = _pair(source={"null_rows": 0}, target={"null_rows": 3})
-    ctx = _setup(source, target, ("null_count",))
-    ctx.target_model.schemas[0].tables[0].columns[1].nullable = True
-    ctx.source_model.schemas[0].tables[0].columns[1].nullable = False  # AMT: NOT NULL only on source
-    results, _ = await _run(ctx)
-    amt = next(r for r in results["null_count"] if r.source_object.endswith(".AMT"))
-    assert (amt.source_value, amt.target_value) == (0, 3) and amt.status == ValidationStatus.FAIL
-
-
 # -- timeout fallbacks ----------------------------------------------------------------
 
 
 async def test_a_timed_out_scan_is_retried_over_key_ranges_and_stays_exact():
-    source, target = _pair(source={"scan_timeout": True, "null_rows": 10},
-                           target={"null_rows": 10})
+    source, target = _pair(source={"scan_timeout": True})
     ctx = _setup(source, target)
     ctx.config.validation.data.fallback_chunks = 4
     results, outcome = await _run(ctx)
     assert _statuses(results) == {"row_count": [ValidationStatus.PASS],
-                                  "null_count": [ValidationStatus.PASS] * 3,  # ID, AMT, NAME
                                   "aggregate": [ValidationStatus.PASS]}
     assert outcome.source.mode == "chunked" and outcome.target.mode == "single_scan"
     assert source.key_range_calls == 1
@@ -222,26 +190,18 @@ async def test_a_timed_out_scan_is_retried_over_key_ranges_and_stays_exact():
 
 
 async def test_chunking_needs_a_single_integer_primary_key():
-    source, target = _pair(source={"scan_timeout": True, "row_estimate": 500,
-                                   "null_estimates": {"AMT": 0, "NAME": 0}},
+    source, target = _pair(source={"scan_timeout": True, "row_estimate": 500},
                            target={"rows": 500})
     results, outcome = await _run(_setup(source, target, pk=False))
     assert source.key_range_calls == 0  # no key: not even tried
     assert outcome.source.mode == "fallback"
 
 
-async def test_without_chunking_the_count_is_exact_alone_nulls_are_estimates_aggregates_time_out():
-    source, target = _pair(source={"scan_timeout": True, "null_estimates": {"AMT": 0, "NAME": 0}})
+async def test_without_chunking_the_count_is_exact_alone_and_aggregates_time_out():
+    source, target = _pair(source={"scan_timeout": True})
     results, outcome = await _run(_setup(source, target, pk=False))
     (count,) = results["row_count"]
     assert count.status == ValidationStatus.PASS and count.coverage.mode == "database_count"
-    # ID is NOT NULL on both sides (known zero, PASS); AMT and NAME came from statistics
-    assert [r.status for r in results["null_count"]] == [
-        ValidationStatus.PASS, ValidationStatus.WARNING, ValidationStatus.WARNING]
-    estimated = [r for r in results["null_count"] if r.coverage]
-    assert all(r.coverage.mode == "statistics_estimate" and r.coverage.source_estimated
-               and not r.coverage.target_estimated for r in estimated)
-    assert len(estimated) == 2
     assert results["aggregate"]
     assert all(r.status == ValidationStatus.ERROR and "exceeded 300s" in r.error
                for r in results["aggregate"])
@@ -276,7 +236,7 @@ async def test_chunking_can_be_disabled():
 
 async def test_exact_strategy_never_substitutes_statistics():
     source, target = _pair(source={"scan_timeout": True, "count_times_out": True,
-                                   "row_estimate": 100, "null_estimates": {"AMT": 0, "NAME": 0}})
+                                   "row_estimate": 100})
     ctx = _setup(source, target, pk=False)
     ctx.config.validation.data.row_count_strategy = "exact"
     results, _ = await _run(ctx)
@@ -286,16 +246,14 @@ async def test_exact_strategy_never_substitutes_statistics():
 
 async def test_no_statistics_means_an_error_that_says_so():
     source, target = _pair(source={"scan_timeout": True, "count_times_out": True})
-    results, _ = await _run(_setup(source, target, ("row_count", "null_count"), pk=False))
+    results, _ = await _run(_setup(source, target, ("row_count",), pk=False))
     assert "no database statistics" in results["row_count"][0].error
-    assert "no database statistics" in results["null_count"][0].error
 
 
 async def test_a_failing_column_cannot_hide_the_other_measurements():
     source, target = _pair(source={"aggregate_error": QueryError("ORA-01426: numeric overflow")})
     results, outcome = await _run(_setup(source, target))
     assert [r.status for r in results["row_count"]] == [ValidationStatus.PASS]
-    assert [r.status for r in results["null_count"]] == [ValidationStatus.PASS] * 3
     (aggregate,) = results["aggregate"]
     assert aggregate.status == ValidationStatus.ERROR and "ORA-01426" in aggregate.error
     assert outcome.source.mode == "isolated"
@@ -307,10 +265,9 @@ async def test_very_large_tables_are_skipped_for_column_checks_but_still_counted
     ctx.config.validation.data.max_table_rows_for_column_checks = 50_000
     results, _ = await _run(ctx)
     assert [r.status for r in results["row_count"]] == [ValidationStatus.PASS]
-    for key in ("null_count", "aggregate"):
-        (skipped,) = results[key]
-        assert skipped.status == ValidationStatus.SKIPPED
-        assert "1,000,000" in skipped.message and "50,000" in skipped.message
+    (skipped,) = results["aggregate"]
+    assert skipped.status == ValidationStatus.SKIPPED
+    assert "1,000,000" in skipped.message and "50,000" in skipped.message
     assert source.profile_calls[0][0] == ProfileRequest(count=True)
 
 
@@ -342,7 +299,9 @@ async def test_tables_are_profiled_concurrently_in_order_and_extra_connections_a
     assert [r.source_object for r in results] == [f"HR.{n}" for n in names]  # deterministic order
     assert all(r.status == ValidationStatus.PASS for r in results)
     assert tracker.peak == 3
-    assert len(created) == 4 and not any(a.closed for a in created)
+    # three dedicated pairs; the main pair is left to the validators
+    assert len(created) == 6 and not any(a.closed for a in created)
+    assert source.profile_calls == [] and target.profile_calls == []
     await ctx.close_profiling()
     assert all(a.closed for a in created)
     assert ctx.profiles is None and ctx.profile_runner is None
@@ -394,9 +353,6 @@ async def test_statement_count_with_the_real_oracle_accessor_before_and_after():
         async def get_row_count(self, schema, table):
             return await self.data.get_row_count(schema, table)
 
-        async def get_null_counts(self, schema, table, columns):
-            return await self.data.get_null_counts(schema, table, columns)
-
         async def get_numeric_aggregates(self, schema, table, column):
             return await self.data.get_numeric_aggregates(schema, table, column)
 
@@ -422,8 +378,7 @@ async def test_statement_count_with_the_real_oracle_accessor_before_and_after():
         # None = validators on their own, i.e. the old one-query-per-check behaviour
         ctx.selected_checks = selected
         statements.clear()
-        validators = {"row_count": RowCountValidator(), "null_count": NullCountValidator(),
-                      "aggregate": AggregateValidator()}
+        validators = {"row_count": RowCountValidator(), "aggregate": AggregateValidator()}
         results = {key: await validators[key].validate(ctx) for key in ALL}
         await ctx.close_profiling()
         assert all(r.status == ValidationStatus.PASS for value in results.values() for r in value)
@@ -431,8 +386,8 @@ async def test_statement_count_with_the_real_oracle_accessor_before_and_after():
 
     before = await measure(None)
     after = await measure(frozenset(ALL))
-    # 6 nullable numeric columns: before = row count + NULL counts + 6 aggregate scans, per side
-    assert before == 2 * (1 + 1 + 6)
+    # 6 numeric columns: before = row count + 6 aggregate scans, per side
+    assert before == 2 * (1 + 6)
     assert after == 2 * 1
 
 
@@ -473,7 +428,7 @@ async def test_checksum_and_orphan_queries_report_a_timeout_as_an_error():
 
 @pytest.mark.parametrize(("profile", "checks", "structural"), [
     (ValidationProfile.STANDARD, ["row_count"], False),  # was True: the profile forced it
-    (ValidationProfile.FULL, ["null_count"], False),
+    (ValidationProfile.FULL, ["row_count", "schema"], False),
     (ValidationProfile.QUICK, ["aggregate"], True),  # aggregates need constraints for keys
     (ValidationProfile.QUICK, ["constraints"], True),
 ])

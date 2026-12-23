@@ -9,10 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.core.config import Settings, get_settings
-from app.reporting.csv_report import render_csv
+from app.reporting.csv_report import render_csv_zip, render_summary_csv
 from app.reporting.html_report import render_html
-from app.reporting.json_report import render_json, write_json_report
+from app.reporting.json_report import (
+    render_json,
+    render_report_json,
+    render_technical_json,
+    write_json_report,
+)
 from app.reporting.report_builder import ValidationReport
+from app.reporting.xlsx_report import render_xlsx
 
 
 class ReportService:
@@ -49,6 +55,7 @@ class ReportService:
 
     @staticmethod
     def render(report: ValidationReport) -> str:
+        """The technical (raw) JSON: the stored form."""
         return render_json(report)
 
     @staticmethod
@@ -56,5 +63,28 @@ class ReportService:
         return render_html(report)
 
     @staticmethod
-    def render_csv(report: ValidationReport) -> str:
-        return render_csv(report)
+    def render_summary_csv(report: ValidationReport) -> bytes:
+        return render_summary_csv(report)
+
+    @staticmethod
+    def render_csv_zip(report: ValidationReport) -> bytes:
+        return render_csv_zip(report)
+
+    @staticmethod
+    def render_xlsx(report: ValidationReport) -> bytes:
+        return render_xlsx(report)
+
+    @staticmethod
+    def render_report_json(report: ValidationReport) -> str:
+        """The friendly ``report.json``."""
+        return render_report_json(report)
+
+    @staticmethod
+    def render_technical_json(report: ValidationReport) -> str:
+        """``report-technical.json``: the raw dump."""
+        return render_technical_json(report)
+
+    @staticmethod
+    def export_stem(report: ValidationReport) -> str:
+        """``validation-<run>``: the base name of the downloaded files."""
+        return f"validation-{report.run_id or report.migration_id}"

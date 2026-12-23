@@ -27,17 +27,30 @@ export const VALIDATION_CHECKS: { id: ValidationCheck; label: string }[] = [
   { id: "routines", label: "Routines" },
   { id: "triggers", label: "Triggers" },
   { id: "partitions", label: "Partitions" },
-  { id: "rules", label: "Compatibility rules" },
   { id: "row_count", label: "Row counts" },
-  { id: "null_count", label: "Null counts" },
   { id: "aggregate", label: "Aggregates" },
-  { id: "referential_integrity", label: "Referential integrity" },
   { id: "checksum", label: "Checksums" },
 ];
 
+// The checks are shown in two groups: the structure of the databases, and the data in them.
+// The full data comparison is the last check of the data group; it is not a profile check and is
+// handled by its own switch (see ProfileSelector).
+export const CHECK_GROUPS: { title: string; ids: ValidationCheck[] }[] = [
+  { title: "Structure", ids: ["schema", "constraints", "indexes", "sequences", "views", "routines", "triggers", "partitions"] },
+  { title: "Data", ids: ["row_count", "aggregate", "checksum"] },
+];
+
+export const FULL_DATA_CHECK_LABEL = "Full data comparison";
+
 export function presetChecks(profile: ValidationProfileName): ValidationCheck[] {
   if (profile === "quick") return ["schema", "row_count"];
-  return VALIDATION_CHECKS.slice(0, profile === "full" ? undefined : 11).map(check => check.id);
+  return ["schema", "constraints", "indexes", "sequences", "views", "routines", "triggers", "partitions", "row_count"];
+}
+
+// Runs saved before a check was removed may still list it; only the offered checks are kept.
+export function offeredChecks(checks: string[]): ValidationCheck[] {
+  const offered = new Set<string>(VALIDATION_CHECKS.map(check => check.id));
+  return checks.filter((check): check is ValidationCheck => offered.has(check));
 }
 
 export function parseObjects(value: string): string[] {

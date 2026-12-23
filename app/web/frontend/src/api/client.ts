@@ -13,6 +13,9 @@ import type {
   RunRecord,
   RunEvent,
   PartialRunReport,
+  EstimateResponse,
+  KeyCheckResponse,
+  RunProgressSnapshot,
 } from "./types";
 import { authorizeMigration } from "../auth/entra";
 
@@ -50,7 +53,7 @@ export const api = {
     source: {id: string; created_at: string; metadata_complete?: boolean}[];
     target: {id: string; created_at: string; metadata_complete?: boolean}[];
     mappings: {id: string; source_inventory: string; target_inventory: string; created_at: string; payload: NonNullable<MigrationRequest["mapping"]>}[];
-    runs: {id: string; created_at: string; status: string; configuration: {mapping: NonNullable<MigrationRequest["mapping"]>; validation: {profile: MigrationRequest["profile"]; selected_checks: MigrationRequest["selected_checks"]}; source_inventory_id?: string; target_inventory_id?: string}; report: ValidationReport | null}[];
+    runs: {id: string; created_at: string; status: string; configuration: {mapping: NonNullable<MigrationRequest["mapping"]>; validation: {mode?: "standard" | "full_data"; include_row_comparison?: boolean; profile: MigrationRequest["profile"]; selected_checks: MigrationRequest["selected_checks"]; full_compare?: MigrationRequest["full_compare"]}; source_inventory_id?: string; target_inventory_id?: string}; report: ValidationReport | null}[];
   }>("/api/inventories/search", payload),
   inventoryPlan: (payload: MigrationRequest) => postJSON<PlanResponse>("/api/inventories/plan", payload),
   saveMapping: (payload: MigrationRequest) => postJSON<{id: string}>("/api/mappings", payload),
@@ -66,11 +69,25 @@ export const api = {
   plan: async (payload: MigrationRequest, progressId?: string) =>
     postJSON<PlanResponse>(`/api/plan${progressId ? `?progress_id=${encodeURIComponent(progressId)}` : ""}`, await authorizeMigration(payload)),
   planProgress: (progressId: string) => request<PlanProgress>(`/api/plan/progress/${encodeURIComponent(progressId)}`),
+  // Stops a running Discover & match at its next checkpoint; the plan request then answers 409.
+  cancelPlan: (progressId: string) => postJSON<PlanProgress>(`/api/plan/progress/${encodeURIComponent(progressId)}/cancel`, {}),
   validate: async (payload: MigrationRequest, runId?: string) =>
     postJSON<ValidationReport>(`/api/validate${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`, await authorizeMigration(payload)),
   submitValidation: async (payload: MigrationRequest, runId: string) =>
     postJSON<{ run_id: string; status_url: string }>(`/api/validations?run_id=${encodeURIComponent(runId)}`, await authorizeMigration(payload)),
+  // Full data validation only: continue an interrupted or failed run (same settings again).
+  resumeRun: async (runId: string, payload: MigrationRequest, newRunId: string) =>
+    postJSON<{ run_id: string; status_url: string; resumed_from: string }>(
+      `/api/runs/${encodeURIComponent(runId)}/resume?new_run_id=${encodeURIComponent(newRunId)}`,
+      await authorizeMigration(payload)),
+  // Full data validation only: how long it will take (a range, from statistics and a speed figure).
+  keyCheck: async (payload: MigrationRequest) =>
+    postJSON<KeyCheckResponse>("/api/validations/key-check", await authorizeMigration(payload)),
+  estimateValidation: async (payload: MigrationRequest, calibrate = true) =>
+    postJSON<EstimateResponse>(`/api/validations/estimate?calibrate=${calibrate}`, await authorizeMigration(payload)),
+  runProgress: (id: string) => request<RunProgressSnapshot>(`/api/runs/${encodeURIComponent(id)}/progress`),
   listRuns: (offset = 0) => request<RunRecord[]>(`/api/runs?limit=100&offset=${offset}`),
+  cancelRun: (id: string) => postJSON<{ run_id: string; state: string }>(`/api/runs/${encodeURIComponent(id)}/cancel`, {}),
   getRun: (id: string) => request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`),
   runResults: (id: string, offset = 0) =>
     request<PartialRunReport>(`/api/runs/${encodeURIComponent(id)}/results?limit=100&offset=${offset}`),
@@ -79,5 +96,5 @@ export const api = {
   runLogUrl: (id: string) => `/api/runs/${encodeURIComponent(id)}/download`,
   listReports: () => request<ReportListItem[]>("/api/reports"),
   getReport: (id: string) => request<ValidationReport>(`/api/reports/${id}`),
-  reportUrl: (id: string, format: "html" | "csv") => `/api/reports/${id}.${format}`,
+  reportUrl: (id: string, format: "html" | "csv.zip" | "xlsx" | "json" | "technical.json") => `/api/reports/${id}.${format}`,
 };

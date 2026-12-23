@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlanResponse } from "../../api/types";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { applyImport, buildReview, reviewCounts, rowVisible, scopeMatcher, setInclusion, targetOnlyTables, toCsv, withOverride, type ReviewGroup, type ReviewRow, type ScopeState, type StatusFilter } from "./scopeReview";
-import { globMatcher, parseObjects } from "./validationSelection";
+import { buildReview, reviewCounts, rowVisible, scopeMatcher, setInclusion, targetOnlyTables, withOverride, type ReviewGroup, type ReviewRow, type ScopeState, type StatusFilter } from "./scopeReview";
+import { parseObjects } from "./validationSelection";
 
 interface Props {
   plan: PlanResponse;
@@ -86,15 +86,11 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState<Set<string>>(new Set());
-  const [note, setNote] = useState<{ text: string; details: string[] } | null>(null);
-  const [pattern, setPattern] = useState("");
   const [showTargetOnly, setShowTargetOnly] = useState(false);
-  const menu = useRef<HTMLDetailsElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const importInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setFilter("all"); setQuery(""); setSchemaFilter("all"); setLimits({}); setEditing(new Set()); setNote(null);
+    setFilter("all"); setQuery(""); setSchemaFilter("all"); setLimits({}); setEditing(new Set());
     setOpen(new Set(plan.schema_matches.slice(0, plan.schema_matches.length <= 3 ? undefined : 1).map(match => match.source)));
   }, [plan]);
   useEffect(() => {
@@ -108,31 +104,6 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   const apply = (next: ScopeState) => { onScope(next.all, next.included.join(", ")); onExcluded(next.excluded.join(", ")); };
   const flag = (rows: ReviewRow[], checked: boolean) => apply(setInclusion(scope, rows.map(row => row.id), checked));
 
-  function bulk(action: string) {
-    const groupOf = new Map(groups.map(group => [group.schema, group]));
-    let changed = 0;
-    const mark = (rows: ReviewRow[], checked: boolean) => { changed += rows.filter(row => isIncluded(row.id) !== checked).length; return rows.map(row => row.id); };
-    if (action === "include") apply(setInclusion(scope, mark(shownRows, true), true));
-    if (action === "exclude") apply(setInclusion(scope, mark(shownRows, false), false));
-    if (action === "exclude-source-only") apply(setInclusion(scope, mark(shownRows.filter(row => row.state === "source-only"), false), false));
-    if (action === "matched-only") {
-      const keep = shownRows.filter(row => row.state === "matched" || row.state === "mapped"), drop = shownRows.filter(row => !keep.includes(row));
-      apply(setInclusion(setInclusion(scope, mark(keep, true), true), mark(drop, false), false));
-    }
-    if (action === "pattern") {
-      const matches = globMatcher(pattern);
-      if (!matches) return;
-      apply(setInclusion(scope, mark(shownRows.filter(row => matches(row.table) || matches(row.id)), false), false));
-    }
-    if (action === "accept") {
-      const rows = shownRows.filter(row => row.state === "review" && (row.suggestion?.score ?? 0) >= 0.9);
-      onTables(rows.reduce((next, row) => withOverride(next, row.id, `${groupOf.get(row.schema)!.targetSchema}.${row.suggestion!.target}`), tables));
-      changed = rows.length;
-    }
-    if (menu.current) menu.current.open = false;
-    setNote({ text: `${changed} row${changed === 1 ? "" : "s"} updated`, details: [] });
-  }
-
   const stopEditing = (id: string) => setEditing(current => {
     if (!current.has(id)) return current;
     const next = new Set(current);
@@ -142,27 +113,6 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   function commit(row: ReviewRow, target: string | null) {
     onTables(withOverride(tables, row.id, target));
     stopEditing(row.id);
-  }
-
-  function exportCsv() {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([toCsv(groups, scope)], { type: "text/csv" }));
-    link.download = "table-mapping.csv";
-    link.click();
-    URL.revokeObjectURL(link.href);
-    setNote({ text: `Exported ${counts.total} rows`, details: [] });
-  }
-  async function importCsv(file: File | undefined) {
-    if (!file) return;
-    try {
-      const result = applyImport(groups, scope, tables, await file.text());
-      onTables(result.overrides);
-      apply(result.scope);
-      setNote({ text: `Imported ${result.applied} row${result.applied === 1 ? "" : "s"}; ${result.rejected.length} could not be applied`, details: result.rejected.slice(0, 20) });
-    } catch (error) {
-      setNote({ text: error instanceof Error ? error.message : "The CSV could not be read.", details: [] });
-    }
-    if (importInput.current) importInput.current.value = "";
   }
 
   const tiles: [StatusFilter | "target-only", string, string, number][] = [
@@ -202,26 +152,7 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
         <option value="all">All schemas</option>
         {groups.map(group => <option key={group.schema} value={group.schema}>{group.schema}</option>)}
       </select>
-      <details className="rv-menu" ref={menu}>
-        <summary className="btn btn--secondary btn--sm">Bulk actions</summary>
-        <div className="rv-menu__panel">
-          <p className="field__hint">Applies to the {shownRows.length} shown row{shownRows.length === 1 ? "" : "s"}.</p>
-          <button type="button" onClick={() => bulk("include")}>Include shown</button>
-          <button type="button" onClick={() => bulk("exclude")}>Exclude shown</button>
-          <button type="button" onClick={() => bulk("matched-only")}>Include matched only</button>
-          <button type="button" onClick={() => bulk("exclude-source-only")}>Exclude source-only</button>
-          <button type="button" onClick={() => bulk("accept")}>Accept suggestions of 90% or more</button>
-          <div className="rv-menu__row">
-            <input className="input rv-input" placeholder="Exclude pattern: *_LOG, TMP_*" aria-label="Exclude pattern" value={pattern} onChange={event => setPattern(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); bulk("pattern"); } }} />
-            <Button size="sm" disabled={!pattern.trim()} onClick={() => bulk("pattern")}>Apply</Button>
-          </div>
-        </div>
-      </details>
-      <Button size="sm" onClick={exportCsv} disabled={!counts.total}>Export CSV</Button>
-      <Button size="sm" onClick={() => importInput.current?.click()} disabled={!counts.total}>Import CSV</Button>
-      <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={event => void importCsv(event.target.files?.[0])} />
     </div>
-    {note && <div className="field__hint" role="status">{note.text}{note.details.length > 0 && <details><summary>Details</summary><ul>{note.details.map(detail => <li key={detail}>{detail}</li>)}</ul></details>}</div>}
 
     <div className="rv-groups">
       {groups.map((group, index) => {
@@ -278,13 +209,6 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
       {counts.total > 0 && shownRows.length === 0 && <p className="workflow-empty">No tables match the current filters.</p>}
     </div>
 
-    <details className="workflow-details">
-      <summary>Edit included and excluded objects as text</summary>
-      <div className="scope-fields">
-        <label className="field"><span className="field__label">Included objects</span><input className="input" placeholder={all ? "All objects" : "SCHEMA.TABLE, SCHEMA.OTHER"} value={included} onChange={event => onScope(false, event.target.value)} /></label>
-        <label className="field"><span className="field__label">Excluded objects</span><input className="input" placeholder="SCHEMA.TABLE, SCHEMA.OTHER" value={excluded} onChange={event => onExcluded(event.target.value)} /></label>
-      </div>
-    </details>
     {counts.total > 0 && counts.included === 0 && <p role="status">No tables are selected for validation.</p>}
 
     <dialog ref={dialog} className="rv-dialog" aria-labelledby="rv-target-only" onClose={() => setShowTargetOnly(false)}>

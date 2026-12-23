@@ -29,3 +29,5 @@ class DatabaseCapabilities(BaseModel):
     check_constraints: bool = True
     unique_constraints: bool = True
     generated_columns: bool = False
+    # Can stream a table's rows in primary-key order with bounded memory (full-data compare).
+    ordered_key_streaming: bool = False

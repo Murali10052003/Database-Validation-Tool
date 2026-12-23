@@ -29,7 +29,7 @@ async def test_include_only_full_run_queries_selected_tables_and_records_scope(m
     ctx.config.validation.profile = ValidationProfile.FULL
     ctx.mapping = MappingResolver(ctx.config.mapping)
     for adapter in (source, target):
-        for method in ("get_row_count", "get_null_counts", "get_numeric_aggregates", "fetch_rows"):
+        for method in ("get_row_count", "get_numeric_aggregates", "fetch_rows"):
             monkeypatch.setattr(adapter, method, AsyncMock(wraps=getattr(adapter, method)))
 
     async def discover(engine, context, **kwargs):
@@ -48,14 +48,14 @@ async def test_include_only_full_run_queries_selected_tables_and_records_scope(m
     assert all(result.status.value == "SKIPPED" for result in report.results
                if "UNSELECTED_" in (result.source_object or ""))
     for adapter, schema_name, table_name in ((source, "HR", "T"), (target, "hr", "t")):
-        for method in ("get_row_count", "get_null_counts", "get_numeric_aggregates", "fetch_rows"):
+        for method in ("get_row_count", "get_numeric_aggregates", "fetch_rows"):
             calls = getattr(adapter, method).await_args_list
             assert calls, method
             assert all(call.args[:2] == (schema_name, table_name) for call in calls), method
     assert len(source_model.schemas[0].tables) == 2
 
 
-@pytest.mark.parametrize("selected_checks", [["row_count"], ["row_count", "null_count"]])
+@pytest.mark.parametrize("selected_checks", [["row_count"], ["row_count", "custom_query"]])
 async def test_selected_checks_control_execution_discovery_and_coverage(monkeypatch, selected_checks):
     source_model = _model(DatabaseType.ORACLE, "HR", TableModel(schema_name="HR", name="T"))
     target_model = _model(DatabaseType.AZURE_POSTGRESQL, "hr", TableModel(schema_name="hr", name="t"))
@@ -86,7 +86,7 @@ async def test_selected_checks_control_execution_discovery_and_coverage(monkeypa
     assert not report.coverage.not_reached_stages
     assert "checksum" in report.coverage.not_selected_stages
     skipped.assert_not_awaited()
-    assert discovery_options["include_columns"] == ("null_count" in selected_checks)
+    assert discovery_options["include_columns"] == ("custom_query" in selected_checks)
     assert not discovery_options["include_structural"]
     assert any(result.category == "ROW_COUNT" for result in report.results)
 

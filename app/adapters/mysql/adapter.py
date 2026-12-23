@@ -74,8 +74,10 @@ class MySQLAdapter(DatabaseAdapter):
 
     async def close(self) -> None:
         if self._connection is not None:
-            await maybe_await(self._connection.close())
-            self._connection = None
+            try:
+                await maybe_await(self._connection.close())
+            finally:
+                self._connection = None
 
     async def _fetch(self, sql: str, parameters: dict | None = None) -> QueryResult:
         if self._connection is None:
@@ -197,11 +199,6 @@ class MySQLAdapter(DatabaseAdapter):
     ) -> tuple[object, object] | None:
         await self.connect()
         return await self._data.get_key_range(schema, table, column)
-    async def get_null_counts(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        await self.connect()
-        return await self._data.get_null_counts(schema, table, columns)
 
     async def get_numeric_aggregates(
         self, schema: str, table: str, column: str

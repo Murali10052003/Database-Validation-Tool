@@ -37,6 +37,14 @@
 .report-table strong { font-size: 12px; font-weight: 600; }
 .report-table small { display: block; font-size: 11px; color: var(--text-2); margin-top: 3px; overflow-wrap: anywhere; }
 .report-object { min-width: 170px; overflow-wrap: anywhere; }
+.report-object-kind { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.report-kind-pill { font-size: 10px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; background: var(--primary-soft); color: var(--primary); white-space: nowrap; }
+.report-object-kind code { font: 11.5px/1 ui-monospace, Consolas, monospace; background: var(--surface-3); padding: 3px 6px; border-radius: 4px; color: var(--text); overflow-wrap: anywhere; }
+.report-object-detail { display: block; font-size: 11.5px; color: var(--text-2); margin-top: 4px; overflow-wrap: anywhere; }
+.report-presence { display: inline-flex; align-items: center; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.report-presence--present { color: var(--success-text); background: var(--success-soft); }
+.report-presence--missing { color: var(--danger-text); background: var(--danger-soft); }
+.report-presence--muted { color: var(--muted); background: var(--surface-3); }
 .report-finding { min-width: 190px; }
 .report-table--results { min-width: 850px; table-layout: fixed; }
 .report-table--results th:first-child { width: 115px; }

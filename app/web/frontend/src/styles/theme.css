@@ -10,6 +10,9 @@
   --sidebar-bg: #ffffff;
   --border: #e6e9f0;
   --border-strong: #d6dbe6;
+  --field-border: #7d879d;
+  --field-border-hover: #4f5a73;
+  --field-placeholder: #667085;
   --text: #1b2333;
   --text-2: #464f63;
   --muted: #7b8398;
@@ -25,6 +28,8 @@
   --warning: #d97706;
   --warning-text: #b45309;
   --warning-soft: rgba(217, 119, 6, 0.14);
+  --teal: #087e78;
+  --teal-soft: rgba(8, 126, 120, 0.1);
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 24px rgba(16, 24, 40, 0.06);
   --radius: 14px;
@@ -39,6 +44,9 @@
   --sidebar-bg: #0e1428;
   --border: #263254;
   --border-strong: #33406b;
+  --field-border: #6a7ba8;
+  --field-border-hover: #9aa9d0;
+  --field-placeholder: #a3afcf;
   --text: #e8ecf7;
   --text-2: #c4cde4;
   --muted: #93a0c2;
@@ -54,6 +62,8 @@
   --warning: #fbbf24;
   --warning-text: #fcd34d;
   --warning-soft: rgba(251, 191, 36, 0.16);
+  --teal: #2dd4bf;
+  --teal-soft: rgba(45, 212, 191, 0.14);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   --radius: 14px;
@@ -127,4 +137,16 @@ textarea {
   color: var(--muted);
   font-size: 13px;
   padding: 8px 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

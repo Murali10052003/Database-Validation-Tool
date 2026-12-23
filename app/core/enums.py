@@ -97,6 +97,8 @@ class ValidationCategory(str, Enum):
     REFERENTIAL_INTEGRITY = "REFERENTIAL_INTEGRITY"
     CUSTOM_QUERY = "CUSTOM_QUERY"
     COMPATIBILITY = "COMPATIBILITY"
+    # Row-by-row, key-ordered comparison (run mode "full_data" only).
+    FULL_DATA = "FULL_DATA"
 
 
 class ValidationProfile(str, Enum):

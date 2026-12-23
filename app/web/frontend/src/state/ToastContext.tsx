@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type ToastKind = "info" | "success" | "error";
+export type ToastKind = "info" | "success" | "warning" | "error";
 
 interface ToastItem {
   id: number;

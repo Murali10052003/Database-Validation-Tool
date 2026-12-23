@@ -132,7 +132,7 @@ def test_unmatched_sequence_fails() -> None:
     )
     results = _comparator().compare_sequences(src, tgt)
     assert results[0].status == ValidationStatus.FAIL
-    assert results[0].differences == ["sequence missing in target"]
+    assert results[0].differences == ["Sequence 'EMP_SEQ' not found in target"]
 
 
 def _schema_model(db: DatabaseType, schema: str, **kwargs) -> DatabaseModel:
@@ -252,7 +252,9 @@ def test_missing_check_constraint_fails() -> None:
         _model(DatabaseType.AZURE_POSTGRESQL, "hr", target),
     )
     assert results[0].status == ValidationStatus.FAIL
-    assert results[0].differences == ["constraint missing in target"]
+    assert results[0].differences == [
+        "CHECK constraint 'CK_QUANTITY' on (QUANTITY) [QUANTITY > 0] not found in target"
+    ]
 
 
 def test_view_not_supported_when_capability_absent() -> None:

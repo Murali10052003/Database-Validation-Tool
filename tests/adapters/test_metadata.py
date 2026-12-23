@@ -163,7 +163,7 @@ def test_pg_partition_strategy_parse() -> None:
 
 @pytest.mark.parametrize("native,udt", [("ARRAY", "_int4"), ("ARRAY", "_text"), ("USER-DEFINED", "StatusCode")])
 def test_postgres_preserves_unsupported_type_names(native, udt) -> None:
-    column = _pg()._map_column(("value", native, None, None, None, "YES", 1, None, "NO", "NEVER", udt))
+    column = _pg()._map_column(("value", native, None, None, None, "YES", 1, None, "NO", "NEVER", udt, None))
     assert column.logical_type == LogicalType.UNKNOWN
     assert udt in column.native_type
     assert column.extra["udt_name"] == udt
@@ -176,8 +176,8 @@ def test_postgres_preserves_unsupported_type_names(native, udt) -> None:
 ])
 def test_postgres_unsupported_types_cannot_produce_column_pass(source_type, source_udt, target_type, target_udt) -> None:
     collector = _pg()
-    source = collector._map_column(("value", source_type, None, None, None, "YES", 1, None, "NO", "NEVER", source_udt))
-    target = collector._map_column(("value", target_type, None, None, None, "YES", 1, None, "NO", "NEVER", target_udt))
+    source = collector._map_column(("value", source_type, None, None, None, "YES", 1, None, "NO", "NEVER", source_udt, None))
+    target = collector._map_column(("value", target_type, None, None, None, "YES", 1, None, "NO", "NEVER", target_udt, None))
     comparator = SchemaComparator(MappingResolver(MappingConfig()), DatabaseType.AZURE_POSTGRESQL,
                                   DatabaseType.AZURE_POSTGRESQL, DatabaseCapabilities())
     result = comparator._compare_column_pair(source, target, "public.t.value", "public.t.value")
@@ -185,13 +185,49 @@ def test_postgres_unsupported_types_cannot_produce_column_pass(source_type, sour
 
 
 def test_postgres_numeric_metadata_preserves_precision() -> None:
-    column = _pg()._map_column(("value", "numeric", None, 10, 0, "YES", 1, None, "NO", "NEVER", "numeric"))
+    column = _pg()._map_column(("value", "numeric", None, 10, 0, "YES", 1, None, "NO", "NEVER", "numeric", None))
     assert column.logical_type == LogicalType.DECIMAL
     assert column.precision == 10
     assert column.scale == 0
 
 
 def test_postgres_integer_metadata_retains_integer_type() -> None:
-    column = _pg()._map_column(("value", "integer", None, 32, 0, "YES", 1, None, "NO", "NEVER", "int4"))
+    column = _pg()._map_column(("value", "integer", None, 32, 0, "YES", 1, None, "NO", "NEVER", "int4", None))
     assert column.logical_type == LogicalType.INTEGER
     assert column.precision is None
+
+
+def _oracle_column(data_type: str, *, length=None, precision=None, scale=None):
+    row = ("VALUE", data_type, length, precision, scale, "Y", 1, None, None, "NO", "NO")
+    return OracleMetadataCollector(fetch=None, normalizer=ora_normalizer())._map_column(row)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("data_type,scale,expected", [
+    ("TIMESTAMP(9)", 9, 9),
+    ("TIMESTAMP(6) WITH TIME ZONE", 6, 6),
+    ("INTERVAL DAY(2) TO SECOND(3)", 3, 3),
+    ("DATE", 0, 0),
+])
+def test_oracle_datetime_metadata_keeps_fractional_digits_as_precision(data_type, scale, expected) -> None:
+    column = _oracle_column(data_type, length=11, scale=scale)
+    assert column.precision == expected
+    assert column.scale is None
+
+
+def test_oracle_bfile_is_unknown_with_a_reason() -> None:
+    column = _oracle_column("BFILE", length=530)
+    assert column.logical_type == LogicalType.UNKNOWN
+    assert column.extra["unknown_reason"] == "external file, content not stored in the database"
+    assert "unknown_reason" not in _oracle_column("BLOB", length=4000).extra
+
+
+def test_oracle_boolean_is_mapped() -> None:
+    assert _oracle_column("BOOLEAN", length=1).logical_type == LogicalType.BOOLEAN
+
+
+@pytest.mark.parametrize("data_type,fraction", [
+    ("timestamp without time zone", 3), ("timestamp with time zone", 6), ("interval", 0),
+])
+def test_postgres_datetime_metadata_reads_datetime_precision(data_type, fraction) -> None:
+    column = _pg()._map_column(("value", data_type, None, None, None, "YES", 1, None, "NO", "NEVER", "x", fraction))
+    assert column.precision == fraction

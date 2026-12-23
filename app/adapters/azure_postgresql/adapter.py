@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
+from collections.abc import AsyncIterator
 from typing import Any
 
 from app.adapters._entra import resolve_connection_secret
 from app.adapters._helpers import maybe_await
+from app.adapters._key_stream import (
+    ABANDON_CLOSE_TIMEOUT_SECONDS,
+    ColumnTypeInfo,
+    KeyInterval,
+    KeyOrdering,
+    StreamHooks,
+    TableStats,
+)
 from app.adapters._profile import KeyRange, ProfileRequest, TableProfile
 from app.adapters.azure_postgresql.capabilities import AZURE_POSTGRESQL_CAPABILITIES
-from app.adapters.azure_postgresql.data import PostgreSQLDataAccessor
+from app.adapters.azure_postgresql.data import PostgreSQLDataAccessor, classify_column
 from app.adapters.azure_postgresql.entra import fetch_entra_token
 from app.adapters.azure_postgresql.metadata import PostgreSQLMetadataCollector
 from app.adapters.azure_postgresql.type_mapping import get_normalizer
@@ -40,9 +51,13 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
     def __init__(self, config: DatabaseConnectionConfig) -> None:
         super().__init__(config)
         self._connection: Any | None = None
+        self._column_type_cache: dict[tuple[str, str], list[ColumnTypeInfo]] = {}
         self._normalizer = get_normalizer()
         self._metadata = PostgreSQLMetadataCollector(self._fetch, self._normalizer)
-        self._data = PostgreSQLDataAccessor(self._fetch)
+        self._data = PostgreSQLDataAccessor(
+            self._fetch,
+            StreamHooks(self._raw_connection, self._abandon_connection, self.get_column_type_info),
+        )
         self._saved_statement_timeout: str | None = None
 
     # -- lifecycle ---------------------------------------------------------
@@ -75,6 +90,8 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
     async def connect(self) -> None:
         if self._connection is not None:
             return
+        self._require_reconnect_allowed()
+        self._column_type_cache.clear()
         try:
             self._connection = await self._create_connection()
         except DriverNotInstalledError:
@@ -86,13 +103,33 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
                     "database role, host, and TLS/network access."
                 ) from None
             raise ConnectionError(f"Failed to connect to Azure PostgreSQL: {exc}") from exc
+        self._mark_connected()
 
     async def close(self) -> None:
+        self._column_type_cache.clear()
         if self._connection is not None:
-            await maybe_await(self._connection.close())
-            self._connection = None
+            try:
+                await maybe_await(self._connection.close())
+            finally:
+                self._connection = None
 
     # -- query plumbing ----------------------------------------------------
+
+    def _raw_connection(self) -> Any:
+        if self._connection is None:
+            raise ConnectionError("Azure PostgreSQL adapter is not connected.")
+        return self._connection
+
+    async def _abandon_connection(self) -> None:
+        """Drop a connection an interrupted call may have left mid-request (reconnects lazily)."""
+        self._column_type_cache.clear()
+        self._mark_lost("connection abandoned after an interrupted call")
+        connection, self._connection = self._connection, None
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(
+                    maybe_await(connection.close()), ABANDON_CLOSE_TIMEOUT_SECONDS
+                )
 
     async def _fetch(self, sql: str, parameters: dict | None = None) -> QueryResult:
         if self._connection is None:
@@ -192,6 +229,29 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
         await self.connect()
         return await self._data.get_row_count_estimate(schema, table)
 
+    async def get_table_stats(self, schema: str, table: str) -> TableStats:
+        await self.connect()
+        return await self._data.get_table_stats(schema, table)
+
+    async def reset_session(self) -> None:
+        """Roll back any open transaction and restore the statement timeout."""
+        connection = self._connection
+        if connection is None:
+            return
+        try:
+            info = getattr(connection, "info", None)
+            status = getattr(info, "transaction_status", None)
+            if status is not None and getattr(status, "name", "IDLE") != "IDLE":
+                await maybe_await(connection.rollback())
+            await self._clear_statement_timeout()
+        except Exception as exc:
+            self._mark_lost("session reset failed")
+            raise ConnectionError(f"Could not reset the PostgreSQL session: {exc}") from exc
+
+    async def get_connection_limit(self) -> int | None:
+        await self.connect()
+        return await self._data.get_connection_limit()
+
     async def _apply_statement_timeout(self, seconds: float) -> bool:
         await self.connect()
         current = await self._fetch("SELECT current_setting('statement_timeout')", None)
@@ -236,16 +296,6 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
     ) -> tuple[object, object] | None:
         await self.connect()
         return await self._data.get_key_range(schema, table, column)
-    async def get_null_count_estimates(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        await self.connect()
-        return await self._data.get_null_count_estimates(schema, table, columns)
-    async def get_null_counts(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        await self.connect()
-        return await self._data.get_null_counts(schema, table, columns)
 
     async def get_numeric_aggregates(
         self, schema: str, table: str, column: str
@@ -263,6 +313,78 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
     ) -> list[tuple]:
         await self.connect()
         return await self._data.fetch_rows(schema, table, columns, order_by, limit)
+
+    async def stream_rows_by_key(
+        self,
+        schema: str,
+        table: str,
+        key_columns: list[str],
+        columns: list[str],
+        *,
+        batch_size: int,
+        key_range: KeyInterval | None = None,
+        after_key: tuple | None = None,
+    ) -> AsyncIterator[list[tuple]]:
+        await self.connect()
+        async with contextlib.aclosing(self._data.stream_rows_by_key(
+            schema, table, key_columns, columns, batch_size=batch_size,
+            key_range=key_range, after_key=after_key,
+        )) as batches:
+            async for batch in batches:
+                yield batch
+
+    async def get_column_type_info(self, schema: str, table: str) -> list[ColumnTypeInfo]:
+        await self.connect()
+        key = (schema, table)
+        if key not in self._column_type_cache:
+            self._column_type_cache[key] = [
+                classify_column(column)
+                for column in await self._metadata.get_columns(schema, table)
+            ]
+        return list(self._column_type_cache[key])
+
+    async def get_key_ordering(
+        self, schema: str, table: str, key_columns: list[str]
+    ) -> KeyOrdering:
+        await self.connect()
+        return await self._data.key_ordering(schema, table, key_columns)
+
+    async def is_key_indexed(self, schema: str, table: str, key_columns: list[str]) -> bool:
+        await self.connect()
+        return await self._data.key_indexed(schema, table, key_columns)
+
+    async def get_key_bounds(
+        self, schema: str, table: str, key_columns: list[str]
+    ) -> tuple[tuple, tuple] | None:
+        await self.connect()
+        return await self._data.get_key_bounds(schema, table, key_columns)
+
+    async def sample_key_boundaries(
+        self, schema: str, table: str, key_columns: list[str], count: int,
+        *, est_rows: int | None = None,
+    ) -> list[tuple]:
+        await self.connect()
+        return await self._data.sample_key_boundaries(
+            schema, table, key_columns, count, est_rows=est_rows)
+
+    async def explain_uses_index_range(
+        self, schema: str, table: str, key_columns: list[str], interval: KeyInterval,
+        columns: list[str] | None = None,
+    ) -> bool | None:
+        await self.connect()
+        return await self._data.explain_uses_index_range(
+            schema, table, key_columns, interval, columns)
+
+    async def fetch_rows_by_keys(
+        self,
+        schema: str,
+        table: str,
+        key_columns: list[str],
+        columns: list[str],
+        keys: list[tuple],
+    ) -> list[tuple]:
+        await self.connect()
+        return await self._data.fetch_rows_by_keys(schema, table, key_columns, columns, keys)
 
     async def count_orphans(
         self,

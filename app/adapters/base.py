@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from types import TracebackType
 
+from app.adapters._key_stream import ColumnTypeInfo, KeyInterval, KeyOrdering, TableStats
 from app.adapters._profile import KeyRange, ProfileRequest, TableProfile
 from app.core.config import DatabaseConnectionConfig
-from app.core.exceptions import NotSupportedError, QueryError, QueryTimeoutError
+from app.core.exceptions import ConnectionError, NotSupportedError, QueryError, QueryTimeoutError
 from app.models.capabilities import DatabaseCapabilities
 from app.models.column import ColumnModel
 from app.models.constraint import ConstraintModel
@@ -32,6 +33,16 @@ from app.models.view import ViewModel
 class DatabaseAdapter(ABC):
     """Canonical interface every database adapter implements."""
 
+    # Connection health for pooled use (the full-data connection pool sets ``auto_reconnect``
+    # to False: a lost connection then marks the adapter unhealthy instead of silently
+    # reconnecting, so the pool can replace the whole pair).
+    auto_reconnect: bool = True
+    # Oracle only: set NLS_SORT/NLS_COMP to BINARY when connecting, so text keys use the plain,
+    # index-friendly path (pooled sessions only; the main session keeps its own settings).
+    force_binary_session: bool = False
+    _lost: str | None = None
+    _ping_sql: str = "SELECT 1"
+
     def __init__(self, config: DatabaseConnectionConfig) -> None:
         self.config = config
 
@@ -44,6 +55,56 @@ class DatabaseAdapter(ABC):
     @abstractmethod
     async def close(self) -> None:
         """Close the connection and release resources."""
+
+    # -- health (used by the connection pool) ------------------------------
+
+    @property
+    def is_connected(self) -> bool:
+        return getattr(self, "_connection", None) is not None
+
+    @property
+    def lost_reason(self) -> str | None:
+        """Why the connection was dropped behind the caller's back (``None`` if it was not)."""
+        return self._lost
+
+    @property
+    def healthy(self) -> bool:
+        return self.is_connected and self._lost is None
+
+    def _mark_lost(self, reason: str) -> None:
+        self._lost = reason
+
+    def _require_reconnect_allowed(self) -> None:
+        """Called by ``connect``: with ``auto_reconnect`` off a lost connection stays lost."""
+        if self._lost is not None and not self.auto_reconnect:
+            raise ConnectionError(
+                f"The database connection was lost ({self._lost}) and automatic "
+                "reconnection is disabled for this session"
+            )
+
+    def _mark_connected(self) -> None:
+        self._lost = None
+
+    async def ping(self, timeout: float = 5.0) -> bool:
+        """Whether a trivial round trip succeeds within ``timeout`` seconds (never raises)."""
+        if not self.is_connected:
+            return False
+        try:
+            await asyncio.wait_for(self.execute_query(self._ping_sql), timeout)
+        except Exception:  # includes the timeout; cancellation still propagates
+            return False
+        return True
+
+    async def reset_session(self) -> None:
+        """Return the session to a clean state between leases (default: nothing to reset).
+
+        Adapters roll back any open transaction and restore statement/call timeouts.
+        """
+        return None
+
+    async def get_connection_limit(self) -> int | None:
+        """How many more sessions this login may open, or ``None`` if unknown/unlimited."""
+        return None
 
     async def __aenter__(self) -> DatabaseAdapter:
         await self.connect()
@@ -170,7 +231,7 @@ class DatabaseAdapter(ABC):
         request: ProfileRequest,
         key_range: KeyRange | None = None,
     ) -> TableProfile:
-        """Row count, NULL counts and numeric aggregates of one table.
+        """Row count and numeric aggregates of one table.
 
         Real adapters answer this with a single scan; the default composes it from the
         individual data-access methods (one query each) and cannot restrict to a key range.
@@ -180,10 +241,6 @@ class DatabaseAdapter(ABC):
         profile = TableProfile()
         if request.count:
             profile.row_count = await self.get_row_count(schema, table)
-        if request.null_columns:
-            profile.null_counts = await self.get_null_counts(
-                schema, table, list(request.null_columns)
-            )
         for column in request.aggregate_columns:
             profile.aggregates[column] = await self.get_numeric_aggregates(schema, table, column)
         return profile
@@ -194,15 +251,6 @@ class DatabaseAdapter(ABC):
         """``(min, max)`` of a key column, ``None`` if the table is empty."""
         raise NotSupportedError("This adapter cannot read a key range")
 
-    async def get_null_count_estimates(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        """Approximate NULL counts from database statistics (columns without any are omitted).
-
-        Estimates can be stale or inexact and must never be presented as verified counts.
-        """
-        return {}
-
     async def get_row_count_estimate(self, schema: str, table: str) -> int | None:
         """Approximate row count from database statistics, without scanning the table.
 
@@ -210,6 +258,14 @@ class DatabaseAdapter(ABC):
         must never be presented as a verified count. Default: unsupported.
         """
         return None
+
+    async def get_table_stats(self, schema: str, table: str) -> TableStats:
+        """Row-count estimate plus the time the statistics were gathered (for pre-run estimates).
+
+        Default: the row-count estimate without a timestamp. Adapters that can read the time the
+        statistics were last gathered override it.
+        """
+        return TableStats(est_rows=await self.get_row_count_estimate(schema, table))
 
     # Hooks used by get_row_count_with_timeout; override per driver.
 
@@ -229,12 +285,6 @@ class DatabaseAdapter(ABC):
         """Restore the connection to a usable state after a timeout."""
         return None
 
-    async def get_null_counts(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        """Return the NULL count of each named column. Default: empty (Phase 2)."""
-        return {}
-
     async def get_numeric_aggregates(
         self, schema: str, table: str, column: str
     ) -> dict[str, object]:
@@ -251,6 +301,95 @@ class DatabaseAdapter(ABC):
     ) -> list[tuple]:
         """Return ordered rows of the given columns. Default: empty (Phase 3)."""
         return []
+
+    def stream_rows_by_key(
+        self,
+        schema: str,
+        table: str,
+        key_columns: list[str],
+        columns: list[str],
+        *,
+        batch_size: int,
+        key_range: KeyInterval | None = None,
+        after_key: tuple | None = None,
+    ) -> AsyncIterator[list[tuple]]:
+        """Stream ``columns`` of every row ordered by ``key_columns``, in batches of rows.
+
+        Binary (collation-independent) key order; memory bounded by ``batch_size``.
+        ``key_range`` is half-open ``[low, high)`` and ``after_key`` is exclusive; both are
+        tuples with one value per key column and combine with AND. Implementations are async
+        generators that always release their cursor, including on ``aclose()``, errors and
+        cancellation. Adapters opt in via ``capabilities().ordered_key_streaming``.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} cannot stream rows in key order"
+        )
+
+    async def get_column_type_info(self, schema: str, table: str) -> list[ColumnTypeInfo]:
+        """Per-column logical type plus LOB/XML/JSON/text flags (see :class:`ColumnTypeInfo`)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot describe column types")
+
+    async def get_key_ordering(
+        self, schema: str, table: str, key_columns: list[str]
+    ) -> KeyOrdering:
+        """Whether streaming ``table`` in key order needs a full sort (see :class:`KeyOrdering`).
+
+        Default: no, an index can serve the order.
+        """
+        return KeyOrdering()
+
+    async def is_key_indexed(self, schema: str, table: str, key_columns: list[str]) -> bool:
+        """Whether a usable index on this side serves the comparison key (metadata only).
+
+        Default: yes, so engines without the probe are never blocked by it.
+        """
+        return True
+
+    async def get_key_bounds(
+        self, schema: str, table: str, key_columns: list[str]
+    ) -> tuple[tuple, tuple] | None:
+        """``(smallest key, largest key)`` in key order, or ``None`` for an empty table.
+
+        Used to split a numeric or date key into equal-width ranges. Adapters opt in.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot read key bounds")
+
+    async def sample_key_boundaries(
+        self, schema: str, table: str, key_columns: list[str], count: int,
+        *, est_rows: int | None = None,
+    ) -> list[tuple]:
+        """Up to ``count - 1`` quantile boundaries of the key, from a sample, in key order.
+
+        Used to split text, composite and skewed keys into ranges of similar size.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot sample key boundaries")
+
+    async def explain_uses_index_range(
+        self, schema: str, table: str, key_columns: list[str], interval: KeyInterval,
+        columns: list[str] | None = None,
+    ) -> bool | None:
+        """Whether the database serves a key-range stream with an index range scan.
+
+        ``None`` when it cannot tell (no privilege to explain, unsupported). A range that would
+        scan the whole table makes splitting the table pointless.
+        """
+        return None
+
+    async def fetch_rows_by_keys(
+        self,
+        schema: str,
+        table: str,
+        key_columns: list[str],
+        columns: list[str],
+        keys: list[tuple],
+    ) -> list[tuple]:
+        """Rows of ``columns`` for exactly these keys (each a tuple, one value per key column).
+
+        Used to drill down into changed rows. ``columns`` normally starts with the key columns so
+        callers can match rows to keys; rows return in no particular order and keys without a
+        row are simply absent. Batched with bind variables. Adapters opt in by implementing it.
+        """
+        raise NotImplementedError(f"{type(self).__name__} cannot fetch rows by key")
 
     async def count_orphans(
         self,
