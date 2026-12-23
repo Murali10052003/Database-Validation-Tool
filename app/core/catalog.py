@@ -15,7 +15,7 @@ from filelock import FileLock
 from app.core.config import get_settings
 from app.models.database import DatabaseModel
 
-VERSION = 2
+VERSION = 4
 CONNECTION_FIELDS = (
     "type", "platform", "host", "port", "database", "service", "username", "auth_method", "ssl",
 )
@@ -58,14 +58,14 @@ class Catalog:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == VERSION:
                 return
-            if version == 1:
+            if 1 <= version < VERSION:
                 destination = (
-                    self.path.parent / "backups" / f"catalog-v1-{uuid.uuid4().hex}.sqlite3"
+                    self.path.parent / "backups" / f"catalog-v{version}-{uuid.uuid4().hex}.sqlite3"
                 )
                 destination.parent.mkdir(exist_ok=True)
                 with sqlite3.connect(destination) as backup:
                     connection.backup(backup)
-                self._upgrade_results(connection)
+                self._upgrade(connection, version)
                 return
             if version != 0:
                 raise ValueError(f"Unsupported catalog version {version}; data was not changed")
@@ -113,7 +113,12 @@ class Catalog:
                 PRAGMA user_version=1;
                 COMMIT;
             """)
-            self._upgrade_results(connection)
+            self._upgrade(connection, 1)
+
+    def _upgrade(self, connection, version: int) -> None:
+        """Apply every migration after ``version`` in order (the caller took a backup)."""
+        for target in range(version + 1, VERSION + 1):
+            self._MIGRATIONS[target](connection)
 
     @staticmethod
     def _upgrade_results(connection):
@@ -133,6 +138,115 @@ class Catalog:
             PRAGMA user_version=2;
             COMMIT;
         """)
+
+    @staticmethod
+    def _add_full_compare_throughput(connection):
+        """v3: measured full-data throughput, used by the pre-run estimate."""
+        connection.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS full_compare_throughput (
+                id INTEGER PRIMARY KEY, source_identity TEXT NOT NULL,
+                target_identity TEXT NOT NULL, workers INTEGER NOT NULL,
+                rows_per_sec REAL NOT NULL, measured_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS full_compare_throughput_pair ON full_compare_throughput
+                (source_identity, target_identity, measured_at);
+            INSERT OR IGNORE INTO schema_migrations
+                VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+            PRAGMA user_version=3;
+            COMMIT;
+        """)
+
+    @staticmethod
+    def _add_full_compare_checkpoints(connection):
+        """v4: completed key ranges of a full-data run, so an interrupted run can be resumed."""
+        connection.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS full_compare_checkpoints (
+                run_id TEXT NOT NULL REFERENCES runs(id), table_key TEXT NOT NULL,
+                partition_no INTEGER NOT NULL, low TEXT, high TEXT, status TEXT NOT NULL,
+                counters_json TEXT NOT NULL, last_key TEXT, mismatch_file TEXT,
+                plan_hash TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY (run_id, table_key, partition_no)
+            );
+            INSERT OR IGNORE INTO schema_migrations
+                VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+            PRAGMA user_version=4;
+            COMMIT;
+        """)
+
+    _MIGRATIONS = {2: _upgrade_results, 3: _add_full_compare_throughput,
+                   4: _add_full_compare_checkpoints}
+
+    def save_checkpoints(self, run_id: str, table_key: str, rows: list[dict]) -> None:
+        """Write (or update) the checkpoint rows of one table in a single transaction."""
+        with self.connect() as connection:
+            connection.executemany(
+                "INSERT INTO full_compare_checkpoints (run_id,table_key,partition_no,low,high,"
+                "status,counters_json,last_key,mismatch_file,plan_hash,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(run_id,table_key,partition_no) DO UPDATE SET low=excluded.low,"
+                "high=excluded.high,status=excluded.status,counters_json=excluded.counters_json,"
+                "last_key=excluded.last_key,mismatch_file=excluded.mismatch_file,"
+                "plan_hash=excluded.plan_hash,updated_at=excluded.updated_at",
+                [(run_id, table_key, row["partition_no"], row["low"], row["high"], row["status"],
+                  row["counters_json"], row.get("last_key"), row.get("mismatch_file"),
+                  row["plan_hash"], now()) for row in rows])
+
+    def checkpoints(self, run_id: str) -> dict[str, dict[int, dict]]:
+        """Every checkpoint row of a run: ``{table_key: {partition_no: row}}``."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT table_key,partition_no,low,high,status,counters_json,last_key,"
+                "mismatch_file,plan_hash FROM full_compare_checkpoints WHERE run_id=?",
+                (run_id,)).fetchall()
+        found: dict[str, dict[int, dict]] = {}
+        for row in rows:
+            values = dict(row)
+            found.setdefault(values.pop("table_key"), {})[values["partition_no"]] = values
+        return found
+
+    def run_lineage(self, run_id: str) -> dict | None:
+        """Status and resume link of a run: what a resume request is checked against."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT status,configuration FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        configuration = json.loads(row["configuration"])
+        return {"status": row["status"], "configuration": configuration,
+                "resumed_from": configuration.get("resumed_from"),
+                "resume_count": configuration.get("resume_count", 0)}
+
+    def record_throughput(self, source_identity: str, target_identity: str, workers: int,
+                          rows_per_sec: float) -> None:
+        """Remember how fast a full-data table ran (kept to the newest 200 per pair)."""
+        if rows_per_sec <= 0 or workers < 1:
+            return
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT INTO full_compare_throughput "
+                "(source_identity,target_identity,workers,rows_per_sec,measured_at) "
+                "VALUES (?,?,?,?,?)",
+                (source_identity, target_identity, workers, rows_per_sec, now()),
+            )
+            connection.execute(
+                "DELETE FROM full_compare_throughput WHERE source_identity=? AND "
+                "target_identity=? AND id NOT IN (SELECT id FROM full_compare_throughput "
+                "WHERE source_identity=? AND target_identity=? ORDER BY id DESC LIMIT 200)",
+                (source_identity, target_identity, source_identity, target_identity),
+            )
+
+    def recent_throughput(self, source_identity: str, target_identity: str,
+                          limit: int = 50) -> list[tuple[int, float]]:
+        """``(workers, rows_per_sec)`` of the newest measurements of a pair, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT workers,rows_per_sec FROM full_compare_throughput "
+                "WHERE source_identity=? AND target_identity=? ORDER BY id DESC LIMIT ?",
+                (source_identity, target_identity, limit),
+            ).fetchall()
+        return [(row["workers"], row["rows_per_sec"]) for row in rows]
 
     def plan_stages(self, run_id, stages):
         with self.connect() as connection:
@@ -195,6 +309,27 @@ class Catalog:
                 "coverage_complete": complete, "stages": stages, "counts": counts,
                 "total": sum(counts.values()), "offset": offset, "limit": limit,
                 "results": [json.loads(row["payload"]) for row in rows]}
+
+    def mismatch_files(self, run_id, table):
+        """Relative mismatch-file paths recorded by the full-data result of ``table``.
+
+        Only paths the validator itself wrote into the stored result are returned; ``None`` when
+        the run has no full-data result for that table.
+        """
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM run_results WHERE run_id=? "
+                "AND json_extract(payload,'$.full_compare') IS NOT NULL "
+                "AND (json_extract(payload,'$.source_object')=? "
+                "OR json_extract(payload,'$.target_object')=?)",
+                (run_id, table, table),
+            ).fetchall()
+        if not rows:
+            return None
+        files = []
+        for row in rows:
+            files.extend(json.loads(row["payload"])["full_compare"].get("mismatch_files") or [])
+        return files
 
     def backup(self) -> Path:
         destination = self.path.parent / "backups" / f"catalog-{uuid.uuid4().hex}.sqlite3"
@@ -352,10 +487,14 @@ class Catalog:
             ).fetchall()
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
-    def start_run(self, identifier, config, status="running"):
+    def start_run(self, identifier, config, status="running", *, resumed_from=None,
+                  resume_count=0):
         payload = config.model_dump(mode="json")
         payload["source"] = connection_metadata(config.source)
         payload["target"] = connection_metadata(config.target)
+        if resumed_from:
+            payload["resumed_from"] = resumed_from
+            payload["resume_count"] = resume_count
         with self.connect() as connection:
             connection.execute("INSERT INTO runs VALUES (?,?,?,?,?,NULL,NULL)",
                                (identifier, now(), now(), status, json.dumps(payload)))
@@ -369,7 +508,8 @@ class Catalog:
             if cursor.rowcount != 1:
                 raise ValueError("Run is no longer queued")
 
-    def finish_run(self, identifier, report=None, error=None):
+    def finish_run(self, identifier, report=None, error=None, *, cancelled=False):
+        """End a run: ``completed`` or ``cancelled`` (partial) with its report, else ``failed``."""
         with self.connect() as connection:
             if report is None:
                 connection.execute(
@@ -381,7 +521,7 @@ class Catalog:
             connection.execute(
                 "UPDATE runs SET updated_at=?,status=?,report=COALESCE(?,report),error=? "
                 "WHERE id=? AND status!='completed'",
-                (now(), "completed" if report else "failed",
+                (now(), ("cancelled" if cancelled else "completed") if report else "failed",
                  report.model_dump_json() if report else None, error, identifier),
             )
 
@@ -390,6 +530,13 @@ class Catalog:
         payload["source"] = connection_metadata(config.source)
         payload["target"] = connection_metadata(config.target)
         with self.connect() as connection:
+            row = connection.execute(
+                "SELECT configuration FROM runs WHERE id=?", (identifier,)).fetchone()
+            if row is not None:  # the resume link is not part of the config: keep it
+                previous = json.loads(row["configuration"])
+                for key in ("resumed_from", "resume_count"):
+                    if key in previous:
+                        payload[key] = previous[key]
             connection.execute("UPDATE runs SET configuration=?,updated_at=? WHERE id=?",
                                (json.dumps(payload), now(), identifier))
 

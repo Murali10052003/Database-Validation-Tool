@@ -9,14 +9,16 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.api import routes
+from app.core.catalog import Catalog
 from app.core.enums import DatabaseType
 from app.core.exceptions import ConfigurationError
-from app.core.progress import ProgressTracker
+from app.core.progress import OperationCancelled, ProgressTracker
 from app.discovery.database_discovery import DatabaseDiscovery
 from app.models.column import ColumnModel
 from app.models.database import DatabaseModel
 from app.models.schema import SchemaModel
 from app.models.table import TableModel
+from app.schemas.api import ConnectionInput
 from tests.conftest import MockAdapter
 
 SOURCE = {"type": "oracle", "host": "source", "username": "reader"}
@@ -73,6 +75,26 @@ def test_tracker_evicts_the_oldest_entries_when_full():
         tracker.begin(f"progress-{index}", [("a", 1)])
     assert tracker.get("progress-0") is None
     assert tracker.get("progress-2") is not None
+
+
+def test_cancel_stops_a_running_request_at_its_next_checkpoint():
+    tracker = ProgressTracker()
+    reporter = tracker.begin("progress-c", [("a", 1)])
+    assert tracker.cancel("progress-c")["state"] == "cancelling"
+    with pytest.raises(OperationCancelled):
+        reporter.update(0, 0.5, "next table")
+    reporter.cancelled()
+    assert tracker.get("progress-c")["state"] == "cancelled"
+    assert not tracker.is_cancelled("progress-c")
+
+
+def test_cancel_leaves_finished_and_unknown_requests_alone():
+    tracker = ProgressTracker()
+    reporter = tracker.begin("progress-done", [("a", 1)])
+    reporter.complete()
+    assert tracker.cancel("progress-done")["state"] == "completed"
+    assert not tracker.is_cancelled("progress-done")
+    assert tracker.cancel("never-started") is None
 
 
 # -- discovery callback ------------------------------------------------------------
@@ -151,8 +173,83 @@ async def test_failed_plan_reports_the_error_through_progress(client, monkeypatc
     assert snapshot["state"] == "failed" and "NOPE" in snapshot["error"]
 
 
+@pytest.mark.parametrize("schemas", [[], [_schema("HR", ())]])
+async def test_empty_source_blocks_plan_without_saving_or_reading_target(client, monkeypatch, schemas):
+    discover = AsyncMock(return_value=DatabaseModel(database_type="oracle", schemas=schemas))
+    monkeypatch.setattr(routes._discovery_service, "discover", discover)
+    response = await client.post("/api/plan?progress_id=plan-empty-source", json={
+        "source": SOURCE, "target": TARGET})
+    assert response.status_code == 400, response.text
+    assert "No source tables were discovered" in response.json()["detail"]
+    discover.assert_awaited_once()
+    snapshot = (await client.get("/api/plan/progress/plan-empty-source")).json()
+    assert snapshot["state"] == "failed"
+    assert "No source tables were discovered" in snapshot["error"]
+    catalog = Catalog()
+    assert catalog.inventories(ConnectionInput(**SOURCE)) == []
+    assert catalog.mappings(ConnectionInput(**SOURCE), ConnectionInput(**TARGET)) == []
+
+
+async def test_empty_target_does_not_block_source_discovery(client, monkeypatch):
+    discover = AsyncMock(side_effect=[
+        DatabaseModel(database_type="oracle", schemas=[_schema("HR")]),
+        DatabaseModel(database_type="azure_postgresql", schemas=[]),
+    ])
+    monkeypatch.setattr(routes._discovery_service, "discover", discover)
+    response = await client.post("/api/plan", json={"source": SOURCE, "target": TARGET})
+    assert response.status_code == 200, response.text
+    assert response.json()["source"]["tables"] == 1
+    assert response.json()["target"]["tables"] == 0
+
+
+async def test_saved_empty_source_inventory_cannot_unlock_review(client):
+    catalog = Catalog()
+    source_id = catalog.save_inventory(ConnectionInput(**SOURCE), DatabaseModel(
+        database_type="oracle", schemas=[_schema("HR", ())]))
+    target_id = catalog.save_inventory(ConnectionInput(**TARGET), DatabaseModel(
+        database_type="azure_postgresql", schemas=[_schema("hr")]))
+    response = await client.post("/api/inventories/plan", json={
+        "source": SOURCE, "target": TARGET,
+        "source_inventory_id": source_id, "target_inventory_id": target_id})
+    assert response.status_code == 400, response.text
+    assert "No source tables were discovered" in response.json()["detail"]
+
+
 async def test_progress_lookup_rejects_unknown_and_malformed_ids(client):
     assert (await client.get("/api/plan/progress/never-started-id")).status_code == 404
     assert (await client.get("/api/plan/progress/short")).status_code == 422
     bad = await client.post("/api/plan?progress_id=bad id!", json={"source": SOURCE, "target": TARGET})
     assert bad.status_code == 422
+
+
+async def test_cancelled_plan_closes_discovery_and_answers_409(client, monkeypatch):
+    closed: list[str] = []
+
+    async def discover(config, schemas=None, *, on_progress=None, **kwargs):
+        try:
+            routes._progress.cancel("plan-progress-cancel")  # the user clicks Cancel mid-way
+            on_progress(0.5, "reading tables")
+            return DatabaseModel(database_type="oracle", schemas=[_schema("HR")])
+        finally:
+            closed.append(config.host)
+
+    monkeypatch.setattr(routes._discovery_service, "discover", discover)
+    response = await client.post("/api/plan?progress_id=plan-progress-cancel", json={
+        "source": SOURCE, "target": TARGET, "source_schemas": ["HR"], "target_schemas": ["HR"]})
+    assert response.status_code == 409 and response.json()["detail"] == "Discovery cancelled"
+    assert closed == ["source"]  # the target was never opened
+    snapshot = (await client.get("/api/plan/progress/plan-progress-cancel")).json()
+    assert snapshot["state"] == "cancelled"
+
+
+async def test_cancel_endpoint_reports_unknown_and_finished_requests(client, monkeypatch):
+    assert (await client.post("/api/plan/progress/never-started-id/cancel")).status_code == 404
+
+    async def discover(config, schemas=None, **kwargs):
+        return DatabaseModel(database_type="oracle", schemas=[_schema("HR")])
+
+    monkeypatch.setattr(routes._discovery_service, "discover", discover)
+    await client.post("/api/plan?progress_id=plan-progress-finished", json={
+        "source": SOURCE, "target": TARGET, "source_schemas": ["HR"], "target_schemas": ["HR"]})
+    response = await client.post("/api/plan/progress/plan-progress-finished/cancel")
+    assert response.status_code == 202 and response.json()["state"] == "completed"

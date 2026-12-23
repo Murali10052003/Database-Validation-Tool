@@ -18,6 +18,17 @@ from app.models.table import TableModel
 logger = get_logger(__name__)
 
 
+def require_source_tables(model: DatabaseModel) -> None:
+    """An empty source inventory cannot support a validation run."""
+    if not any(schema.tables for schema in model.schemas):
+        message = (
+            "No source tables were discovered. Check the source schema selection and "
+            "read permissions, then run discovery again before starting validation."
+        )
+        logger.error("empty_source_discovery", extra={"error": message})
+        raise ConfigurationError(message)
+
+
 class DatabaseDiscovery:
     """Builds a :class:`DatabaseModel` from a connected adapter."""
 
@@ -31,6 +42,7 @@ class DatabaseDiscovery:
         include_columns: bool = True,
         include_row_counts: bool = False,
         include_structural: bool = False,
+        include_keys: bool = False,
         require_all_schemas: bool = False,
         on_progress: ProgressCallback | None = None,
     ) -> DatabaseModel:
@@ -61,7 +73,7 @@ class DatabaseDiscovery:
 
         result_schemas: list[SchemaModel] = []
         total = len(selected) or 1
-        per_table_work = include_columns or include_structural or include_row_counts
+        per_table_work = include_columns or include_structural or include_keys or include_row_counts
         for position, schema in enumerate(selected):
             label = f"schema {schema.name} ({position + 1} of {len(selected)})"
             report(position / total, f"Reading {label}")
@@ -74,6 +86,10 @@ class DatabaseDiscovery:
                         schema.name, table.name
                     )
                     table.indexes = await self._adapter.get_indexes(schema.name, table.name)
+                elif include_keys:
+                    table.constraints = await self._adapter.get_constraints(
+                        schema.name, table.name
+                    )
                 if include_row_counts:
                     table.row_count = await self._adapter.get_row_count(schema.name, table.name)
                 if per_table_work:

@@ -141,7 +141,7 @@ async def test_scoped_discovery_query_counts_against_unscoped_baseline():
 
 @pytest.mark.parametrize(("checks", "expected"), [
     (["row_count"], False),
-    (["schema", "null_count", "custom_query"], False),
+    (["schema", "row_count", "custom_query"], False),
     (["aggregate"], True),  # aggregates skip key columns, which needs constraints
     (["schema", "constraints"], True),
     (["row_count", "checksum"], True),

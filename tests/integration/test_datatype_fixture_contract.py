@@ -123,7 +123,6 @@ def test_live_assertions_reject_false_passes(scenario):
     results = []
     for prefix, suffix, source, target, status in (
         ("row_count", "", 4, 4, "PASS"),
-        ("null_count", ".value", 1, 1, "PASS"),
         ("column", ".value", None, None, "FAIL" if scenario == "shape" else "PASS"),
         ("checksum", "", None, None, "PASS" if scenario == "good" else "FAIL"),
         ("aggregate", ".value", None, None, "PASS" if scenario == "good" else "FAIL"),

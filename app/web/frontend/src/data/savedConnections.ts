@@ -21,6 +21,7 @@ const STORAGE_KEY = "mv.savedConnections";
 const listeners = new Set<() => void>();
 let cache: SavedConnection[] = [];
 let error = "";
+let loaded = false;
 
 export function legacyConnections(): SavedConnection[] {
   try {
@@ -44,9 +45,12 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export async function refreshConnections(): Promise<void> {
-  try { const values = await request<SavedConnection[]>("/api/connections"); error = ""; publish(values); }
-  catch (reason) { error = String(reason); publish([...cache]); }
+  try { const values = await request<SavedConnection[]>("/api/connections"); error = ""; loaded = true; publish(values); }
+  catch (reason) { error = String(reason); loaded = true; publish([...cache]); }
 }
+
+// True once the catalog has been fetched (or failed), so an empty list is known to be real.
+export function connectionsLoaded(): boolean { return loaded; }
 
 export function connectionStorageError(): string { return error; }
 

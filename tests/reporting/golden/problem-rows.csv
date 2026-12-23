@@ -1,0 +1,7 @@
+﻿Table,Problem,Key columns,Key,Columns that differ
+HR.BIG,Different values,ID,5,NAME
+HR.ORDERS,Different values,ORDER_ID,11,STATUS
+HR.ORDERS,Different values,ORDER_ID,12,"AMOUNT, STATUS"
+HR.ORDERS,Missing in target,ORDER_ID,21,
+HR.ORDERS,Only in target,ORDER_ID,"<b>&""x""",
+HR.ORDERS,Duplicate key,ORDER_ID,テスト-1,

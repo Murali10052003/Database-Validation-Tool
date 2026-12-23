@@ -12,18 +12,16 @@ const profiles = Array.from({ length: 10 }, (_, index) => ({
   port: 5432, database: "finance", service: null, username: "user", auth_method: "password", ssl: true,
 }));
 
-test("three cards initially, selected roles first, and all ten on expansion", () => {
-  const result = model.visibleConnections(profiles, profiles[8], profiles[9], "", "all", false);
-  assert.deepEqual(result.items.map(profile => profile.id), ["8", "9", "0"]);
-  assert.equal(result.total, 10);
-  assert.equal(model.visibleConnections(profiles, {}, {}, "", "all", true).items.length, 10);
-  assert.equal(profiles[0].id, "0");
+test("all matches are listed in their saved order, selected rows do not move", () => {
+  const result = model.visibleConnections(profiles, "", "all");
+  assert.deepEqual(result.map(profile => profile.id), profiles.map(profile => profile.id));
+  assert.equal(result.length, 10);
 });
 
-test("search covers hidden profiles and engine filters apply before limiting", () => {
-  assert.equal(model.visibleConnections(profiles, {}, {}, "host9", "all", false).items[0].id, "9");
-  assert.equal(model.visibleConnections(profiles, {}, {}, "", "oracle", false).total, 0);
-  assert.equal(model.visibleConnections(profiles, {}, {}, "not-found", "all", false).total, 0);
+test("search and engine filters narrow the list", () => {
+  assert.equal(model.visibleConnections(profiles, "host9", "all")[0].id, "9");
+  assert.equal(model.visibleConnections(profiles, "", "oracle").length, 0);
+  assert.equal(model.visibleConnections(profiles, "not-found", "all").length, 0);
 });
 
 test("selection ignores secrets but detects edits to connection settings", () => {

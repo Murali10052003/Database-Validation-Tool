@@ -1,4 +1,4 @@
-"""Data-level validators: null_count, aggregate, checksum, ref-integrity."""
+"""Data-level validators: aggregate, checksum, ref-integrity."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from app.models.schema import SchemaModel
 from app.models.table import TableModel
 from app.validators.aggregate import AggregateValidator
 from app.validators.checksum import ChecksumValidator, _digest
-from app.validators.null_count import NullCountValidator
 from app.validators.referential_integrity import ReferentialIntegrityValidator
 from tests.conftest import MockAdapter
 
@@ -64,17 +63,12 @@ async def test_include_only_referential_integrity_uses_mapped_target_tables():
 class DataMock(MockAdapter):
     """MockAdapter with scripted data-access responses keyed by (schema, table)."""
 
-    def __init__(self, db_type: DatabaseType, schemas, *, nulls=None, aggs=None, rows=None,
+    def __init__(self, db_type: DatabaseType, schemas, *, aggs=None, rows=None,
                  orphans=None) -> None:
         super().__init__(db_type, schemas, capabilities=CAPS)
-        self._nulls = nulls or {}
         self._aggs = aggs or {}
         self._rows = rows or {}
         self._orphans = orphans if orphans is not None else 0
-
-    async def get_null_counts(self, schema, table, columns):
-        data = self._nulls.get((schema, table), {})
-        return {c: data.get(c, 0) for c in columns}
 
     async def get_numeric_aggregates(self, schema, table, column):
         return self._aggs.get((schema, table, column), {"min": None, "max": None, "sum": None, "count": 0})
@@ -114,21 +108,6 @@ def _ctx(src, tgt, src_model, tgt_model):
         source_model=src_model,
         target_model=tgt_model,
     )
-
-
-async def test_null_count_match_and_mismatch() -> None:
-    table = TableModel(schema_name="HR", name="EMP", columns=[_col("ID"), _col("NAME")])
-    src_model = _model(DatabaseType.ORACLE, "HR", table)
-    tgt_model = _model(DatabaseType.AZURE_POSTGRESQL, "hr",
-                       TableModel(schema_name="hr", name="emp", columns=[_col("id"), _col("name")]))
-    src = DataMock(DatabaseType.ORACLE, [SchemaModel(name="HR", tables=[table])],
-                   nulls={("HR", "EMP"): {"ID": 0, "NAME": 3}})
-    tgt = DataMock(DatabaseType.AZURE_POSTGRESQL, [SchemaModel(name="hr", tables=[])],
-                   nulls={("hr", "emp"): {"id": 0, "name": 5}})
-    results = await NullCountValidator().validate(_ctx(src, tgt, src_model, tgt_model))
-    by_col = {r.source_object: r.status for r in results}
-    assert by_col["HR.EMP.ID"] == ValidationStatus.PASS
-    assert by_col["HR.EMP.NAME"] == ValidationStatus.FAIL
 
 
 async def test_aggregate_numeric_column_compared() -> None:

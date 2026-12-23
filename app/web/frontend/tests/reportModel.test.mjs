@@ -43,9 +43,10 @@ test("unsupported and skipped are separate", () => {
 });
 
 test("all known categories leave the catch-all", () => {
-  for (const category of ["VIEW", "ROUTINE", "TRIGGER", "PARTITION", "SAMPLE_DATA", "CUSTOM_QUERY", "COMPATIBILITY", "CONNECTIVITY"]) {
+  for (const category of ["VIEW", "ROUTINE", "TRIGGER", "PARTITION", "SAMPLE_DATA", "CUSTOM_QUERY", "COMPATIBILITY", "CONNECTIVITY", "FULL_DATA"]) {
     assert.notEqual(model.categoryOf({ category }), "otherObjects");
   }
+  assert.equal(model.categoryOf({ category: "FULL_DATA" }), "fullData");
   assert.equal(model.categoryOf({ category: "SCHEMA", check_id: "discovery" }), "execution");
 });
 

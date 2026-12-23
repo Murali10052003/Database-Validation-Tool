@@ -1,0 +1,466 @@
+{
+  "Summary": {
+    "headers": [
+      "Status",
+      "Item",
+      "Target name",
+      "Area",
+      "Result",
+      "What was found",
+      "Rows in source",
+      "Rows in target",
+      "Rows that match",
+      "Different values",
+      "Missing in target",
+      "Only in target",
+      "Duplicate keys",
+      "Percent matching",
+      "Columns not compared",
+      "Notes",
+      "What to do"
+    ],
+    "rows": [
+      [
+        "Could not finish",
+        "HR.EMP.BONUS",
+        "",
+        "Empty values",
+        "The check could not finish. QueryError: SQLSTATE 42P01",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Differences found",
+        "HR.EMP",
+        "",
+        "Row counts",
+        "Row count mismatch: 100 vs 90",
+        "In the source: 100; In the target: 90",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Differences found",
+        "q1",
+        "",
+        "Custom checks",
+        "The two results differ. The values are not shown in reports.",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Differences found",
+        "HR.BIG",
+        "",
+        "Row-level data comparison",
+        "10 different of 10.0M rows. Stopped early: Part 2 of 2 failed to compare.",
+        "",
+        10000000,
+        6000000,
+        5999990,
+        10,
+        0,
+        0,
+        0,
+        60.0,
+        "",
+        "",
+        "Part of the table failed to compare. Run it again, or resume the run to redo only the failed parts. Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+      ],
+      [
+        "Differences found",
+        "HR.CANCELLED",
+        "",
+        "Row-level data comparison",
+        "Stopped early: The run was cancelled before every row was compared.",
+        "",
+        1000,
+        1000,
+        300,
+        0,
+        0,
+        0,
+        0,
+        30.0,
+        "",
+        "",
+        "The run was cancelled. Run it again, or resume it, to compare the rest."
+      ],
+      [
+        "Differences found",
+        "HR.ORDERS",
+        "",
+        "Row-level data comparison",
+        "1,204 different · 3 missing in target · 1 only in target of 48.2M rows",
+        "",
+        48200000,
+        48200001,
+        48198793,
+        1204,
+        3,
+        1,
+        0,
+        99.99,
+        "",
+        "The list of differing columns covers fewer changed rows than usual",
+        "Some rows exist in only one database. Check the data load, the filters and the deletes that ran on either side. Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+      ],
+      [
+        "Matches, with notes",
+        "HR.DOCS",
+        "",
+        "Row-level data comparison",
+        "All 1,000 rows match. 2 columns were not compared.",
+        "",
+        1000,
+        1000,
+        1000,
+        0,
+        0,
+        0,
+        0,
+        100.0,
+        "DOC (LOB column excluded (CLOB)); TSTZ (unsupported datatype (INTERVAL))",
+        "Text key sorted via national charset; no index-ordered scan",
+        "Read the notes: the rows match, with some caveats."
+      ],
+      [
+        "Cannot be checked",
+        "HR.NO_KEY",
+        "",
+        "Row-level data comparison",
+        "No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Not checked",
+        "HR.T",
+        "",
+        "Data fingerprints",
+        "Cap exceeded",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Matches",
+        "Source database",
+        "",
+        "Connection",
+        "Connection successful.",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Matches",
+        "HR",
+        "",
+        "Schemas",
+        "Matches.",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "Matches",
+        "HR.CUSTOMERS",
+        "",
+        "Row-level data comparison",
+        "All 1,000 rows match.",
+        "",
+        1000,
+        1000,
+        1000,
+        0,
+        0,
+        0,
+        0,
+        100.0,
+        "",
+        "",
+        ""
+      ]
+    ]
+  },
+  "Problem rows": {
+    "headers": [
+      "Table",
+      "Problem",
+      "Key columns",
+      "Key",
+      "Columns that differ"
+    ],
+    "rows": [
+      [
+        "HR.BIG",
+        "Different values",
+        "ID",
+        "5",
+        "NAME"
+      ],
+      [
+        "HR.ORDERS",
+        "Different values",
+        "ORDER_ID",
+        "11",
+        "STATUS"
+      ],
+      [
+        "HR.ORDERS",
+        "Different values",
+        "ORDER_ID",
+        "12",
+        "AMOUNT, STATUS"
+      ],
+      [
+        "HR.ORDERS",
+        "Missing in target",
+        "ORDER_ID",
+        "21",
+        ""
+      ],
+      [
+        "HR.ORDERS",
+        "Only in target",
+        "ORDER_ID",
+        "<b>&\"x\"",
+        ""
+      ],
+      [
+        "HR.ORDERS",
+        "Duplicate key",
+        "ORDER_ID",
+        "テスト-1",
+        ""
+      ]
+    ]
+  },
+  "Not checked": {
+    "headers": [
+      "Item",
+      "Area",
+      "What",
+      "Why"
+    ],
+    "rows": [
+      [
+        "HR.EMP.BONUS",
+        "Empty values",
+        "Everything in this item",
+        "The check could not finish. QueryError: SQLSTATE 42P01"
+      ],
+      [
+        "HR.BIG",
+        "Row-level data comparison",
+        "Part of the rows",
+        "Part 2 of 2 failed to compare. 6,000,000 rows were verified."
+      ],
+      [
+        "HR.CANCELLED",
+        "Row-level data comparison",
+        "Part of the rows",
+        "The run was cancelled before every row was compared. 300 rows were verified."
+      ],
+      [
+        "HR.DOCS",
+        "Row-level data comparison",
+        "Column DOC",
+        "LOB column excluded (CLOB)"
+      ],
+      [
+        "HR.DOCS",
+        "Row-level data comparison",
+        "Column TSTZ",
+        "unsupported datatype (INTERVAL)"
+      ],
+      [
+        "HR.NO_KEY",
+        "Row-level data comparison",
+        "Everything in this item",
+        "No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check"
+      ],
+      [
+        "HR.T",
+        "Data fingerprints",
+        "Everything in this item",
+        "Cap exceeded"
+      ],
+      [
+        "Row-level data comparison",
+        "Run",
+        "Whole step",
+        "The run stopped before this step."
+      ],
+      [
+        "Row counts",
+        "Run",
+        "Whole step",
+        "Not selected for this run."
+      ]
+    ]
+  },
+  "Run info": {
+    "headers": [
+      "Setting",
+      "Value"
+    ],
+    "rows": [
+      [
+        "Name",
+        "Quarterly migration"
+      ],
+      [
+        "Status",
+        "Differences found"
+      ],
+      [
+        "Summary",
+        "5 of 12 items have differences and 1 could not be finished."
+      ],
+      [
+        "What was checked",
+        "Every row of every table that has a key, compared row by row; only: HR.A, HR.B"
+      ],
+      [
+        "Source database",
+        "Oracle 23.26.3.0.0"
+      ],
+      [
+        "Target database",
+        "Azure PostgreSQL 18.6"
+      ],
+      [
+        "Started",
+        "2026-12-08 10:30 UTC"
+      ],
+      [
+        "Finished",
+        "2026-12-08 10:40 UTC"
+      ],
+      [
+        "Took",
+        "10 min 33 s"
+      ],
+      [
+        "Generated",
+        "2026-12-08 10:30 UTC"
+      ],
+      [
+        "Technical details",
+        ""
+      ],
+      [
+        "Run id",
+        "0123456789ab"
+      ],
+      [
+        "Report id",
+        "mmmmmmmmmmmm"
+      ],
+      [
+        "Profile",
+        "STANDARD"
+      ],
+      [
+        "Mode",
+        "full_data"
+      ],
+      [
+        "Reading the structure",
+        "full"
+      ],
+      [
+        "Steps that ran",
+        "connectivity"
+      ],
+      [
+        "Steps not reached",
+        "full_data_compare"
+      ],
+      [
+        "Steps not selected",
+        "row_count"
+      ],
+      [
+        "Source version",
+        "23.26.3.0.0"
+      ],
+      [
+        "Target version",
+        "PostgreSQL 18.6 on x86_64-pc-linux-gnu"
+      ],
+      [
+        "Settings",
+        "checksum_limit: 100, sample_limit: , snapshot_consistent: no, schema_options: "
+      ]
+    ]
+  }
+}

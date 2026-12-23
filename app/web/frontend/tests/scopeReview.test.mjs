@@ -76,6 +76,16 @@ test("explicit selections add and remove exact names and exclude from schema-lev
   assert.deepEqual(model.setInclusion(schema, ["HR.B"], true), schema);
 });
 
+test("run summary lists selected source tables, excluding skipped schemas and excluded names", () => {
+  const selected = model.includedTables;
+  assert.deepEqual(selected(plan, { all: true, included: [], excluded: ["hr.EMPLOYEE"] }, { HR: "hr", sales: "" }),
+    ["HR.ACCOUNT", "HR.CUSTOMER_ITEMS", "HR.DEPARTMENT"]);
+  assert.deepEqual(selected(plan, { all: false, included: ["hr", "SALES.ORDERS"], excluded: ["HR.ACCOUNT"] }, { HR: "hr", SALES: "sales" }),
+    ["HR.CUSTOMER_ITEMS", "HR.DEPARTMENT", "HR.EMPLOYEE", "SALES.ORDERS"]);
+  assert.deepEqual(selected(plan, { all: false, included: [], excluded: [] }, {}), []);
+  assert.deepEqual(selected(plan, { all: true, included: [], excluded: ["HR"] }, { SALES: "sales" }), ["SALES.ORDERS"]);
+});
+
 test("counts and filters describe what needs attention", () => {
   const groups = model.buildReview(plan, { HR: "hr" }, {});
   const counts = model.reviewCounts(groups, { all: true, included: [], excluded: ["HR.ACCOUNT"] });
@@ -86,37 +96,6 @@ test("counts and filters describe what needs attention", () => {
   assert.equal(model.rowVisible(row, false, "excluded", ""), true);
   assert.equal(model.rowVisible(row, true, "all", " ITEM "), true);
   assert.equal(model.rowVisible(row, true, "all", "payment"), false);
-});
-
-test("csv fields survive quotes, commas and line endings", () => {
-  assert.deepEqual(model.parseCsv('a,"b,c","d ""q"""\r\nx,y,z\n\n'), [["a", "b,c", 'd "q"'], ["x", "y", "z"]]);
-  assert.deepEqual(model.parseCsv("a,b"), [["a", "b"]]);
-});
-
-test("export then import round-trips and applies edits safely", () => {
-  const groups = model.buildReview(plan, { HR: "hr" }, {});
-  const csv = model.toCsv(groups, { all: true, included: [], excluded: ["HR.EMPLOYEE"] });
-  assert.match(csv, /^schema,source_table,target_table,suggested_target,status,included\n/);
-  assert.match(csv, /HR,CUSTOMER_ITEMS,,hr\.customer_item,review,true/);
-  assert.match(csv, /HR,EMPLOYEE,hr\.employee,,matched,false/);
-  const unchanged = model.applyImport(groups, { all: true, included: [], excluded: ["HR.EMPLOYEE"] }, {}, csv);
-  assert.deepEqual(unchanged.overrides, {});
-  assert.deepEqual(unchanged.scope.excluded, ["HR.EMPLOYEE"]);
-
-  const edited = [
-    "schema,source_table,target_table,included",
-    "HR,CUSTOMER_ITEMS,customer_item,true",
-    "HR,ACCOUNT,missing_table,true",
-    "HR,EMPLOYEE,,false",
-    "HR,NOPE,x,true",
-  ].join("\n");
-  const result = model.applyImport(groups, all, {}, edited);
-  assert.deepEqual(result.overrides, { "HR.CUSTOMER_ITEMS": "hr.customer_item" });
-  assert.deepEqual(result.scope.excluded, ["HR.EMPLOYEE"]);
-  assert.equal(result.rejected.length, 2);
-  assert.throws(() => model.applyImport(groups, all, {}, "a,b\n1,2"), /schema and source_table/);
-  const reset = model.applyImport(model.buildReview(plan, { HR: "hr" }, result.overrides), all, result.overrides, "schema,source_table,target_table\nHR,CUSTOMER_ITEMS,");
-  assert.deepEqual(reset.overrides, {});
 });
 
 test("overrides replace case-insensitively without duplicating keys", () => {

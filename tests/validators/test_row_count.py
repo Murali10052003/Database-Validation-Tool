@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.core.config import MappingConfig, MigrationConfig
-from app.core.enums import DatabaseType, LogicalType, ValidationStatus
+from app.core.enums import DatabaseType, LogicalType, ValidationProfile, ValidationStatus
 from app.mapping.mapping_resolver import MappingResolver
 from app.models.capabilities import DatabaseCapabilities
 from app.models.column import ColumnModel
@@ -14,6 +16,7 @@ from app.models.schema import SchemaModel
 from app.models.table import TableModel
 from app.validators.base import ValidationContext
 from app.validators.connectivity import ConnectivityValidator
+from app.validators.engine import ValidationEngine
 from app.validators.row_count import RowCountValidator
 from tests.conftest import MockAdapter
 
@@ -60,6 +63,48 @@ async def test_row_count_match_passes() -> None:
 
     results = await RowCountValidator().validate(ctx)
     assert results[0].status == ValidationStatus.PASS
+
+
+@pytest.mark.parametrize("mode", ["standard", "full_data"])
+@pytest.mark.parametrize("schemas", [[], [SchemaModel(name="HR")]])
+async def test_empty_source_stops_validation_at_discovery(mode, schemas):
+    source = MockAdapter(DatabaseType.ORACLE, schemas)
+    target = MockAdapter(DatabaseType.AZURE_POSTGRESQL, [SchemaModel(name="hr")])
+    target.get_schemas = AsyncMock(wraps=target.get_schemas)
+    ctx = _ctx(source, target, None, None)
+    ctx.config.validation.mode = mode
+    ctx.config.validation.profile = ValidationProfile.QUICK
+    stages = []
+    results = await ValidationEngine().run(
+        ctx, ValidationProfile.QUICK, lambda name, *_: stages.append(name))
+    assert stages == ["connectivity", "discovery"]
+    error = results[-1]
+    assert error.check_id == "discovery" and error.status == ValidationStatus.ERROR
+    assert "No source tables were discovered" in error.error
+    assert ctx.config.source_inventory_id is None
+    assert ctx.config.mapping_version_id is None
+    target.get_schemas.assert_not_awaited()
+
+
+async def test_empty_source_cannot_produce_an_estimate():
+    ctx = _ctx(MockAdapter(DatabaseType.ORACLE, [SchemaModel(name="HR")]),
+               MockAdapter(DatabaseType.AZURE_POSTGRESQL, []), None, None)
+    error = await ValidationEngine().discover_for_estimate(ctx)
+    assert error is not None and error.status == ValidationStatus.ERROR
+    assert "No source tables were discovered" in error.error
+
+
+async def test_discovered_table_with_zero_rows_can_be_validated():
+    source = MockAdapter(DatabaseType.ORACLE, [
+        SchemaModel(name="HR", tables=[_table("HR", "EMP", 0)])])
+    target = MockAdapter(DatabaseType.AZURE_POSTGRESQL, [
+        SchemaModel(name="hr", tables=[_table("hr", "emp", 0)])])
+    ctx = _ctx(source, target, None, None)
+    ctx.config.validation.profile = ValidationProfile.QUICK
+    results = await ValidationEngine().run(ctx, ValidationProfile.QUICK)
+    counts = [result for result in results if result.check_id.startswith("row_count:")]
+    assert counts and all(result.status == ValidationStatus.PASS for result in counts)
+    assert all(result.check_id != "discovery" for result in results)
 
 
 async def test_row_count_mismatch_fails() -> None:

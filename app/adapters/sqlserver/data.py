@@ -56,17 +56,6 @@ class SQLServerDataAccessor:
         qualified = f"{quote_identifier(schema)}.{quote_identifier(table)}"
         return await run_key_range(self._fetch, qualified, quote_identifier(column))
 
-    async def get_null_counts(
-        self, schema: str, table: str, columns: list[str]
-    ) -> dict[str, int]:
-        if not columns:
-            return {}
-        qualified = f"{quote_identifier(schema)}.{quote_identifier(table)}"
-        exprs = ", ".join(f"COUNT(*) - COUNT({quote_identifier(c)})" for c in columns)
-        result = await self._fetch(f"SELECT {exprs} FROM {qualified}", None)
-        row = result.rows[0] if result.rows else ()
-        return {c: (int(v) if v is not None else 0) for c, v in zip(columns, row, strict=False)}
-
     async def get_numeric_aggregates(
         self, schema: str, table: str, column: str
     ) -> dict[str, object]:

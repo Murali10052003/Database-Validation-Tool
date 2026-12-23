@@ -1,47 +1,95 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Check, ChevronDown, ChevronUp, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Check, CircleCheck, CircleDashed, CircleX, Info, ListChecks, LoaderCircle,
+  Lock, LockOpen, Pencil, Plug, ScanSearch, Settings2, SlidersHorizontal, TriangleAlert, X, type LucideIcon,
+} from "lucide-react";
 import type {
   ConnectionInput,
+  EstimateResponse,
+  KeyCheckTable,
   MigrationRequest,
   PlanProgress,
   PlanResponse,
   TestConnectionResponse,
   ValidationProfileName,
-  ValidationReport,
   ValidationCheck,
 } from "../api/types";
 import { api, ApiError } from "../api/client";
 import { authorizeConnection, forgetAccount, initializeEntra, signedInAccount } from "../auth/entra";
 import { SOURCE_DB_TYPES, TARGET_DB_TYPES } from "../data/dbTypes";
-import { type SavedConnection } from "../data/savedConnections";
-import { SavedConnectionsPanel } from "../components/validation/SavedConnectionsPanel";
+import { connectionsLoaded, useSavedConnections, type SavedConnection } from "../data/savedConnections";
+import { SavedConnectionsPanel, canBeTarget } from "../components/validation/SavedConnectionsPanel";
 import { connectionEngineNames, matchesConnection } from "../components/validation/savedConnectionModel";
-import { Topbar } from "../components/layout/Topbar";
-import { Card } from "../components/ui/Card";
+import { hasSourceTables, isEmptySourceDiscoveryError, isOwnAddress, linkSearch, parseLink, pickDecision, runBadge, stepTone, stepUnlocked, unmatchedSourceTables, workflowStage, type Side, type StepId, type StepTone } from "../components/validation/workflowModel";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
+import { ConfirmDialog, type ConfirmContent } from "../components/ui/ConfirmDialog";
 import { ConnectionForm } from "../components/validation/ConnectionForm";
 import { DiscoveryPanel } from "../components/validation/DiscoveryPanel";
 import { DiscoveryProgress } from "../components/validation/DiscoveryProgress";
 import { SchemaMappingPanel } from "../components/validation/SchemaMappingPanel";
 import { SchemaScopePanel } from "../components/validation/SchemaScopePanel";
 import { ObjectScopePanel } from "../components/validation/ObjectScopePanel";
+import { includedTables } from "../components/validation/scopeReview";
 import { InventoryBrowser } from "../components/validation/InventoryBrowser";
 import { ProfileSelector } from "../components/validation/ProfileSelector";
-import { metadataMode, parseObjects, planScope, presetChecks, schemaMapping, scopeReady, suggestTargetSchemas } from "../components/validation/validationSelection";
-import { RunProgress } from "../components/validation/RunProgress";
-import { ResultsPanel } from "../components/validation/ResultsPanel";
-import { CheckIcon, PlayIcon } from "../components/ui/icons";
+import { EstimateSection } from "../components/validation/EstimateSection";
+import { KeyCheckDialog } from "../components/validation/KeyCheckDialog";
+import { grandTotalLine, needsKeyDialog, toggleAllowed } from "../components/validation/fullDataProgress";
+import { DEFAULT_WORKER_SETTINGS, FULL_DATA_PAIR_REASON, RESUME_LABEL, canResumeRun, fullDataPairNotice, fullDataPairSupported, reviewSummary, runFields, selectionIsValid, selectionSummary, workerSettingsOf, type WorkerSettings } from "../components/validation/fullDataMode";
+import { metadataMode, offeredChecks, parseObjects, planScope, presetChecks, schemaMapping, scopeReady, suggestTargetSchemas } from "../components/validation/validationSelection";
+import { CANCEL_RUN_LABEL } from "../components/validation/runProgressModel";
+import { PlayIcon } from "../components/ui/icons";
 import { useToast } from "../state/ToastContext";
 import { useActivity } from "../state/ActivityContext";
 import { useSettings } from "../state/SettingsContext";
-import { statusTone } from "../utils/format";
+import { useWorkflowStatus } from "../state/WorkflowStatusContext";
+import { useActiveRun } from "../state/ActiveRunContext";
 import "../styles/run-workflow.css";
+
+type ConnTab = "saved" | "details";
+interface Notice { id: number; tone: "info" | "warning" | "danger"; title: string; text: string; side?: Side }
+interface MappingState {
+  schemaMap: Record<string, string>; tableMap: Record<string, string>; columnMap: Record<string, string>;
+  typeOverrides: Record<string, string>; included: string; excluded: string; allObjects: boolean;
+}
+
+const STEP_TITLES: Record<StepId, string> = { connections: "Connections", discovery: "Discovery & scope", review: "Review & validate" };
+const TONE_LABEL: Record<StepTone, string> = { done: "Completed", progress: "In progress", warn: "Unsaved changes", locked: "Locked", ready: "Ready" };
+const EMPTY_SOURCE_TITLE = "No source objects or tables were discovered";
+const EMPTY_SOURCE_GUIDANCE = "Check the source schema selection and read permissions, then run discovery again.";
+let noticeId = 1;
+
+// The last address this page wrote, kept per browser tab, tells a refresh from a link sent by someone.
+const OWN_ADDRESS_KEY = "mv.run.address";
+const readOwnAddress = () => { try { return sessionStorage.getItem(OWN_ADDRESS_KEY); } catch { return null; } };
+const writeOwnAddress = (value: string) => { try { sessionStorage.setItem(OWN_ADDRESS_KEY, value); } catch { /* storage unavailable: the notice may show again */ } };
+const navigationType = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? null;
 
 export function RunValidationPage() {
   const { push } = useToast();
   const { log } = useActivity();
   const { settings } = useSettings();
+  const { setRunBadge, setLeaveGuard } = useWorkflowStatus();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const initialParams = useRef(params);
+  const saved = useSavedConnections();
+  const [connTab, setConnTab] = useState<ConnTab>("details");
+  const [notices, setNotices] = useState<Notice[]>([]);
+  // The "connections not tested" warning stays hidden until the user tries to continue.
+  const [gateTried, setGateTried] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmContent | null>(null);
+  // Tables the user agreed to compare although their key has no index, and the pre-run key check dialog.
+  const [allowUnindexed, setAllowUnindexed] = useState<string[]>([]);
+  const [keyDialog, setKeyDialog] = useState<KeyCheckTable[] | null>(null);
+  const [savedMappingKey, setSavedMappingKey] = useState<string | null>(null);
+  const savedMappingValues = useRef<MappingState | null>(null);
+  const savingMapping = useRef(false);
+  const [connectionsUnlocked, setConnectionsUnlocked] = useState(false);
+  const discoveryId = useRef<string | null>(null);
+  const linkApplied = useRef(false);
 
   const [source, setSource] = useState<Partial<ConnectionInput>>({});
   const [target, setTarget] = useState<Partial<ConnectionInput>>({});
@@ -49,6 +97,7 @@ export function RunValidationPage() {
   const [targetLoad, setTargetLoad] = useState<{ conn: SavedConnection; nonce: number } | null>(null);
   const [checks, setChecks] = useState<Partial<TestConnectionResponse>>({});
   const [plan, setPlan] = useState<PlanResponse | null>(null);
+  const [emptySourceDiscovery, setEmptySourceDiscovery] = useState(false);
   const discoverySections = useRef<HTMLFieldSetElement>(null);
   const [loadedPlanVersion, setLoadedPlanVersion] = useState(0);
 
@@ -65,6 +114,12 @@ export function RunValidationPage() {
   const [typeOverrides, setTypeOverrides] = useState<Record<string, string>>({});
   const [profile, setProfile] = useState<ValidationProfileName>(settings.validationMode);
   const [selectedChecks, setSelectedChecks] = useState<ValidationCheck[]>(() => presetChecks(settings.validationMode));
+  // The full data comparison is one of the checks: when on, the run also compares every row.
+  const [rowComparison, setRowComparison] = useState(false);
+  const fullData = rowComparison;
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
+  const [estimating, setEstimating] = useState(false);
+  const [estimateError, setEstimateError] = useState("");
   const [name, setName] = useState("Ad-hoc migration");
   const [included, setIncluded] = useState("");
   const [excluded, setExcluded] = useState("");
@@ -75,52 +130,16 @@ export function RunValidationPage() {
   const [targetSchemas, setTargetSchemas] = useState<string[]>([]);
   const [sourceAvailable, setSourceAvailable] = useState<string[] | null>(null);
   const [targetAvailable, setTargetAvailable] = useState<string[] | null>(null);
-  const [step, setStep] = useState<"connections" | "discovery" | "review">("connections");
-  const [savedToken, setSavedToken] = useState(0);
-  const [resultsOpen, setResultsOpen] = useState(false);
-  const resultsDialog = useRef<HTMLDialogElement>(null);
-  const [report, setReport] = useState<ValidationReport | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
+  const [step, setStep] = useState<StepId>("connections");
+  const { progress, report, runId, runEndState, runFullData, cancelling, start: startRun_, openResults, askCancel, setResume } = useActiveRun();
+  const [workers, setWorkers] = useState<WorkerSettings>(DEFAULT_WORKER_SETTINGS);
 
-  const [busy, setBusy] = useState<null | "test-source" | "test-target" | "schemas-source" | "schemas-target" | "discover" | "validate">(null);
-  const [progress, setProgress] = useState({ running: false, done: false, success: false });
-  const [progressError, setProgressError] = useState("");
+  const [busy, setBusy] = useState<null | "test-source" | "test-target" | "schemas-source" | "schemas-target" | "discover" | "mapping" | "validate">(null);
   const [discoveryProgress, setDiscoveryProgress] = useState<PlanProgress | null>(null);
-
-  useEffect(() => {
-    if (!runId || !progress.running) return;
-    let active = true;
-    let pending = false;
-    const load = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const run = await api.getRun(runId);
-        if (!active) return;
-        if (run.state === "completed") {
-          const data = await api.getReport(run.report_id || runId);
-          if (!active) return;
-          setReport(data);
-          setProgress({ running: false, done: true, success: true });
-          const level = data.overall_status === "PASS" ? "success" : data.overall_status === "FAIL" ? "error" : "warning";
-          push(`Validation complete: ${data.overall_status}`, level === "warning" ? "info" : level);
-          log(level, "validate", `${data.migration_name}: ${data.overall_status} (${data.summary.passed}/${data.summary.total} passed)`);
-        } else if (["failed", "interrupted"].includes(run.state)) {
-          setProgress({ running: false, done: true, success: false });
-          push(`Validation ${run.state}. Saved results are available in Run logs.`, "error");
-        }
-        setProgressError("");
-      } catch {
-        if (active) setProgressError("Progress unavailable. Validation may still be running.");
-      } finally { pending = false; }
-    };
-    void load();
-    const timer = window.setInterval(() => { void load(); }, 1500);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [runId, progress.running, push, log]);
 
   const clearPlan = useCallback(() => {
     setPlan(null);
+    setEmptySourceDiscovery(false);
     setSchemaMap({});
     setTableMap({});
     setColumnMap({});
@@ -130,6 +149,8 @@ export function RunValidationPage() {
     setAllObjects(true);
     setDiscoveryMode("full");
     setMappingVersion(null);
+    setSavedMappingKey(null);
+    savedMappingValues.current = null;
   }, []);
   const invalidate = useCallback(() => {
     clearPlan();
@@ -142,24 +163,15 @@ export function RunValidationPage() {
   const onTarget = useCallback((connection: Partial<ConnectionInput>) => { setTarget(connection); setChecks(current => ({...current, target: undefined})); invalidate(); }, [invalidate]);
   useEffect(() => { void initializeEntra(); }, []);
   const onSchemaMap = useCallback((m: Record<string, string>) => setSchemaMap(m), []);
-  useEffect(() => {
-    if (resultsOpen && !resultsDialog.current?.open) resultsDialog.current?.showModal();
-    if (!resultsOpen && resultsDialog.current?.open) resultsDialog.current.close();
-  }, [resultsOpen]);
 
   const [sourceReset, setSourceReset] = useState(0);
   const [targetReset, setTargetReset] = useState(0);
   const clearSource = () => { setSourceLoad(null); setSourceReset(value => value + 1); onSource({}); };
   const clearTarget = () => { setTargetLoad(null); setTargetReset(value => value + 1); onTarget({}); };
   const loadNonce = useRef(0);
-  const useAsSource = (conn: SavedConnection) => {
-    setSourceLoad({ conn, nonce: ++loadNonce.current });
-    push(`Loaded ${connectionEngineNames[conn.type]} into Source`, "success");
-  };
-  const useAsTarget = (conn: SavedConnection) => {
-    setTargetLoad({ conn, nonce: ++loadNonce.current });
-    push(`Loaded ${connectionEngineNames[conn.type]} into Target`, "success");
-  };
+  // Fills a side's connection form from a saved connection (the form then reports the change).
+  const loadSaved = (side: Side, conn: SavedConnection) =>
+    (side === "source" ? setSourceLoad : setTargetLoad)({ conn, nonce: ++loadNonce.current });
 
   const basePayload = (): MigrationRequest => ({
     source,
@@ -174,7 +186,18 @@ export function RunValidationPage() {
   });
 
   const mappingPayload = () => ({schemas: schemaMap, tables: tableMap, columns: columnMap, type_overrides: typeOverrides, included_objects: allObjects ? [] : parseObjects(included), excluded_objects: parseObjects(excluded)});
+  const reportEmptySource = () => {
+    setEmptySourceDiscovery(true);
+    log("warning", "discover", EMPTY_SOURCE_TITLE);
+  };
   const loadPlan = (data: PlanResponse, payload?: MigrationRequest) => {
+    if (!hasSourceTables(data)) {
+      clearPlan();
+      setStep("discovery");
+      reportEmptySource();
+      return false;
+    }
+    setEmptySourceDiscovery(false);
     setLoadedPlanVersion(version => version + 1);
     const mapping = payload?.mapping || data.saved_mapping;
     setPlan(data);
@@ -190,11 +213,23 @@ export function RunValidationPage() {
     setSourceSchemas(scope.source);
     setTargetSchemas(scope.target);
     setDiscoveryMode(metadataMode(data));
-    if (payload?.selected_checks) { setSelectedChecks(payload.selected_checks); setProfile(payload.profile); }
+    if (payload?.mode === "full_data") {
+      setRowComparison(true);
+      setSelectedChecks([]);
+      setProfile("custom");
+      setWorkers(workerSettingsOf({ mode: "full_data", full_compare: payload.full_compare }));
+    } else if (payload?.selected_checks) {
+      setRowComparison(payload.include_row_comparison === true);
+      setSelectedChecks(offeredChecks(payload.selected_checks));
+      // The Full preset is no longer offered: a run saved with it reopens as a custom selection.
+      setProfile(payload.profile === "full" ? "custom" : payload.profile);
+      if (payload.include_row_comparison) setWorkers(workerSettingsOf({ mode: "standard", full_compare: payload.full_compare }));
+    }
     setStep("discovery");
+    return true;
   };
 
-  async function run<T>(kind: "test-source" | "test-target" | "schemas-source" | "schemas-target" | "discover" | "validate", fn: () => Promise<T>) {
+  async function run<T>(kind: "test-source" | "test-target" | "schemas-source" | "schemas-target" | "discover" | "mapping" | "validate", fn: () => Promise<T>) {
     setBusy(kind);
     try {
       return await fn();
@@ -251,7 +286,9 @@ export function RunValidationPage() {
   const discover = () =>
     run("discover", async () => {
       if (!scopeReady(sourceSchemas, targetSchemas)) throw new Error("Select at least one source schema and one target schema before Discover & match.");
+      clearPlan();
       const progressId = crypto.randomUUID().replace(/-/g, "");
+      discoveryId.current = progressId;
       let active = true;
       setDiscoveryProgress({ state: "running", percent: 0, stage: "Starting discovery" });
       const timer = window.setInterval(() => {
@@ -259,138 +296,613 @@ export function RunValidationPage() {
       }, 700);
       try {
         const data = await api.plan({ ...basePayload(), mapping: {} }, progressId);
-        loadPlan(data);
-        push("Discovery complete — review the auto-matched mapping", "success");
+        if (!loadPlan(data)) return;
+        push("Discovery complete. Continue to review when you're ready.", "success");
         log("success", "discover", `${data.source.tables} source · ${data.target.tables} target tables · ${data.schema_matches.length} schema matches`);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          push("Discovery cancelled", "warning");
+          log("warning", "discover", "Discovery cancelled by the user");
+          return;
+        }
+        if (err instanceof ApiError && isEmptySourceDiscoveryError(err)) {
+          reportEmptySource();
+          return;
+        }
+        throw err;
       } finally {
         active = false;
+        discoveryId.current = null;
         window.clearInterval(timer);
         setDiscoveryProgress(null);
       }
     }).catch(() => {});
 
-  const validate = () =>
-    run("validate", async () => {
-      setProgress({ running: true, done: false, success: false });
-      setResultsOpen(true);
-      setReport(null);
-      setProgressError("");
-      const executionId = crypto.randomUUID().replace(/-/g, "");
-      setRunId(null);
-      const includedList = allObjects ? [] : parseObjects(included);
-      const excludedList = parseObjects(excluded);
-      try {
-        const accepted = await api.submitValidation({
-          name: name.trim() || "Ad-hoc migration",
-          ...basePayload(),
-          selected_checks: selectedChecks,
-          mapping: { ...mappingPayload(), tables: Object.fromEntries(Object.entries(tableMap).map(([key, value]) => [key, value.trim()])), included_objects: includedList, excluded_objects: excludedList },
-        }, executionId);
-        setRunId(accepted.run_id);
-        push("Background validation accepted", "success");
-        log("info", "validate", `Validation submitted: ${accepted.run_id}`);
-      } catch (err) {
-        setRunId(executionId);
-        setProgress({ running: false, done: true, success: false });
-        setProgressError("Submission was not confirmed. Check Run logs before retrying.");
-        throw err;
-      }
-    }).catch(() => {});
+  const cancelDiscovery = async () => {
+    const id = discoveryId.current;
+    if (!id) return;
+    setDiscoveryProgress(current => current ? { ...current, stage: "Cancelling…" } : current);
+    await api.cancelPlan(id).catch(() => {});
+  };
+
+  // The mapping as submitted with a run (and with an estimate): trimmed table names, object scope.
+  const runMapping = () => ({ ...mappingPayload(), tables: Object.fromEntries(Object.entries(tableMap).map(([key, value]) => [key, value.trim()])), included_objects: allObjects ? [] : parseObjects(included), excluded_objects: parseObjects(excluded) });
+
+  // Any change to the selection or the run settings makes an earlier estimate stale.
+  useEffect(() => { setEstimate(null); setEstimateError(""); setAllowUnindexed([]); }, [rowComparison, selectedChecks, plan, schemaMap, tableMap, included, excluded, allObjects, workers, sourceSchemas, targetSchemas]);
+
+  const estimateRun = async () => {
+    setEstimating(true);
+    setEstimateError("");
+    try {
+      setEstimate(await api.estimateValidation({ name: name.trim() || "Ad-hoc migration", ...basePayload(), ...runFields(rowComparison, profile, selectedChecks, workers), mapping: runMapping() }));
+    } catch (err) {
+      setEstimate(null);
+      setEstimateError(err instanceof ApiError ? err.message : "The estimate could not be computed.");
+    } finally { setEstimating(false); }
+  };
+
+  const runPayload = (allow: string[] = allowUnindexed) => ({
+    name: name.trim() || "Ad-hoc migration",
+    ...basePayload(),
+    ...runFields(fullData, profile, selectedChecks, workers, allow),
+    mapping: runMapping(),
+  });
+
+  // Starts a background run (new or resumed); the app-wide run tracker follows it, also on other pages.
+  // A refused resume keeps the previous run (and its Resume button) instead of replacing it.
+  const launch = (full: boolean, submit: (executionId: string) => Promise<{ run_id: string }>, resumeOf?: { runId: string; state: string | null }) =>
+    run("validate", () => startRun_(full, submit, resumeOf)).catch(() => {});
+
+  const startNow = (allow: string[]) => launch(fullData, (executionId) => api.submitValidation(runPayload(allow), executionId));
+  // A run that compares every row and was not estimated first checks the keys (metadata only) before
+  // it starts: a dialog appears only if some table has a key without an index. A failed check does
+  // not stop the run: the server enforces the rule anyway.
+  const validate = async () => {
+    if (fullData && !estimate) {
+      const checked = await run("validate", () => api.keyCheck({ name: name.trim() || "Ad-hoc migration", ...basePayload(), ...runFields(rowComparison, profile, selectedChecks, workers), mapping: runMapping() })).catch(() => null);
+      if (checked && needsKeyDialog(checked.tables)) return setKeyDialog(checked.tables);
+    }
+    return startNow(allowUnindexed);
+  };
+
+  const proceedAfterKeyCheck = (allow: string[]) => {
+    setKeyDialog(null);
+    setAllowUnindexed(allow);
+    void startNow(allow);
+  };
+
+  const resumeInterrupted = () => {
+    const previous = runId;
+    if (!previous) return Promise.resolve();
+    const payload = { name: name.trim() || "Ad-hoc migration", ...basePayload(), ...runFields(true, profile, selectedChecks, workers, allowUnindexed), mapping: runMapping() };
+    return launch(true, (executionId) => api.resumeRun(previous, payload, executionId), { runId: previous, state: runEndState });
+  };
 
   const connected = !!checks.source?.success && !!checks.target?.success;
+  const discovered = hasSourceTables(plan);
   const canDiscover = connected && scopeReady(sourceSchemas, targetSchemas);
   const hasObjects = allObjects || parseObjects(included).length > 0;
   const hasMappedSchemas = Object.values(schemaMap).some(target => target.trim());
-  const canValidate = connected && !!plan && hasMappedSchemas && hasObjects && selectedChecks.length > 0 && !busy && !progress.running;
+  const pairBlocked = fullData && !fullDataPairSupported(source.type, target.type);
+  // Changing the connections to an unsupported pair switches the full data comparison off.
+  useEffect(() => { if (pairBlocked) setRowComparison(false); }, [pairBlocked]);
+  const canValidate = connected && discovered && hasMappedSchemas && hasObjects && selectionIsValid(fullData, selectedChecks.length) && !pairBlocked && !busy && !progress.running;
+  const canResume = canResumeRun({ fullData: runFullData, runId, running: progress.running, runState: runEndState }) && connected && discovered && !busy && fullDataPairSupported(source.type, target.type);
+  // The shared progress window offers Resume only while this page, which holds the passwords, is open.
+  const resumeRef = useRef(resumeInterrupted);
+  resumeRef.current = resumeInterrupted;
+  useEffect(() => {
+    setResume(canResume ? () => { void resumeRef.current(); } : null);
+    return () => setResume(null);
+  }, [canResume, setResume]);
   const describeConnection = (connection: Partial<ConnectionInput>) => connection.host ? `${connection.type ? connectionEngineNames[connection.type] : ""} / ${connection.database || connection.service || connection.host}` : "Not configured";
+  const selectedTables = useMemo(() => plan ? includedTables(plan, {
+    all: allObjects, included: parseObjects(included), excluded: parseObjects(excluded),
+  }, schemaMap) : [], [plan, allObjects, included, excluded, schemaMap]);
   const excludedCount = parseObjects(excluded).length;
   const scopeSummary = allObjects
     ? (excludedCount ? `All objects except ${excludedCount}` : "All objects")
     : `${parseObjects(included).length} included objects${excludedCount ? `, ${excludedCount} excluded` : ""}`;
   const schemaScopeLabel = (names: string[]) => names.length ? names.join(", ") : "Not selected";
 
+  // Unsaved mapping changes: compared with the mapping as discovered or last saved.
+  const mappingState = (): MappingState => ({ schemaMap, tableMap, columnMap, typeOverrides, included, excluded, allObjects });
+  const mappingKey = JSON.stringify(mappingState());
+  useEffect(() => {
+    if (!loadedPlanVersion) return;
+    setSavedMappingKey(mappingKey);
+    savedMappingValues.current = mappingState();
+    setConnectionsUnlocked(false);
+    // Snapshot once per loaded plan, after its mapping state has rendered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedPlanVersion]);
+  const mappingDirty = !!plan && savedMappingKey !== null && mappingKey !== savedMappingKey;
+  const discovering = busy === "discover";
+  const percent = discoveryProgress?.percent != null ? Math.round(discoveryProgress.percent) : 0;
+  const stage = workflowStage({ connected, discovering, hasPlan: discovered, mappingDirty });
+  const runReady = stepUnlocked("review", stage);
+  const reviewBlockedByEmptySource = stage === 2 && emptySourceDiscovery;
+  const unmatched = plan ? unmatchedSourceTables(plan.schema_matches) : 0;
+  const connectionsLocked = !!plan && !connectionsUnlocked;
+  const sourceId = saved.find(connection => matchesConnection(connection, source))?.id ?? null;
+  const targetId = saved.find(connection => matchesConnection(connection, target))?.id ?? null;
+  const percentRef = useRef(0);
+  percentRef.current = percent;
+
+  const sideStatus = (side: Side) => {
+    const connection = side === "source" ? source : target;
+    const check = checks[side];
+    return !connection.host ? "not set" : check?.success ? "passed" : check ? "failed" : "not tested";
+  };
+  const connStatus = `Source ${sideStatus("source")} · target ${sideStatus("target")}`;
+
+  // A link (or the Connections page) pre-fills saved connections by id once the catalog is loaded.
+  useEffect(() => {
+    if (linkApplied.current || !connectionsLoaded()) return;
+    linkApplied.current = true;
+    const link = parseLink(initialParams.current, saved.map(connection => connection.id));
+    const found = (id: string) => saved.find(connection => connection.id === id)!;
+    if (link.source) loadSaved("source", found(link.source));
+    if (link.target) loadSaved("target", found(link.target));
+    const next: Notice[] = [];
+    const own = isOwnAddress(initialParams.current.toString(), readOwnAddress(), navigationType());
+    const loaded = (["source", "target"] as const).filter(side => link[side]).map(side => `${found(link[side]!).label} (${side})`);
+    if (loaded.length && (link.fromConnections || !own)) next.push(link.fromConnections
+      ? { id: noticeId++, tone: "info", title: "Filled in from Saved connections", text: `${loaded.join(" and ")} were filled in. Enter any passwords, then test both connections to unlock discovery.` }
+      : { id: noticeId++, tone: "info", title: "Opened from a shared link", text: `Loaded ${loaded.join(" and ")}. Connections from a link always need to be tested again, and passwords must be re-entered.` });
+    for (const side of link.missing) next.push({ id: noticeId++, side, tone: "danger", title: `The ${side} connection in this link no longer exists`, text: "It was deleted or isn't shared with you. Choose another saved connection or enter the details." });
+    if (link.lockedStep && !own) next.push({ id: noticeId++, tone: "warning", title: `Opened Step 1 instead of ${STEP_TITLES[link.lockedStep]}`, text: "The link asked for a later step, but it isn't unlocked yet. Complete the earlier steps to continue." });
+    setNotices(next);
+    if (link.source || link.target) setConnTab(link.source && link.target ? "details" : "saved");
+  }, [saved]);
+
+  // The address holds saved connection ids and the step only, so it can be bookmarked or shared.
+  useEffect(() => {
+    if (!linkApplied.current) return;
+    const next = linkSearch(sourceId, targetId, step);
+    writeOwnAddress(next);
+    if (next !== params.toString()) setParams(new URLSearchParams(next), { replace: true });
+  }, [sourceId, targetId, step, params, setParams]);
+
+  useEffect(() => { setRunBadge(runBadge(stage, discoveryProgress?.percent ?? null, progress.running)); }, [stage, discoveryProgress?.percent, progress.running, setRunBadge]);
+  useEffect(() => () => setRunBadge(null), [setRunBadge]);
+
+  // Leaving the page (or reloading) while discovery runs asks first and then cancels it.
+  useEffect(() => {
+    if (!discovering) return;
+    setLeaveGuard(to => {
+      if (to === "/run") return false;
+      setConfirm({
+        tone: "warning", title: "Leave while discovery is running?", lead: "Leaving this page cancels discovery.",
+        body: <p>Discovery is {percentRef.current}% complete. If you leave now you'll need to start it again.</p>,
+        actions: [
+          { label: "Leave and cancel", variant: "danger", onClick: () => { void cancelDiscovery(); navigate(to); } },
+          { label: "Stay on page", variant: "primary", onClick: () => {} },
+        ],
+      });
+      return true;
+    });
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => { setLeaveGuard(null); window.removeEventListener("beforeunload", warn); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discovering]);
+
+  const saveMapping = () => run("mapping", async () => {
+    const key = mappingKey;
+    const values = mappingState();
+    const payload = { ...basePayload(), mapping: mappingPayload() };
+    const version = await api.saveMapping(payload);
+    const updated = await api.inventoryPlan(payload);
+    setPlan(updated);
+    setMappingVersion(version.id);
+    setSavedMappingKey(key);
+    savedMappingValues.current = values;
+    push("Mapping and scope saved", "success");
+    return true;
+  }).catch(() => false);
+
+  const discardMapping = () => {
+    const values = savedMappingValues.current;
+    if (!values) return;
+    setSchemaMap(values.schemaMap); setTableMap(values.tableMap); setColumnMap(values.columnMap);
+    setTypeOverrides(values.typeOverrides); setIncluded(values.included); setExcluded(values.excluded); setAllObjects(values.allObjects);
+    push("Mapping changes discarded", "info");
+  };
+
+  // ------------------------------------------------------------------ pop-ups
+  const changeConnectionConfirm = (apply: () => void): ConfirmContent => ({
+    tone: "danger",
+    title: discovering ? "Change connection while discovery runs?" : "Change connection after discovery?",
+    lead: discovering ? "Discovery will be cancelled." : "Discovery results and mappings belong to the current connections.",
+    body: <p>Changing a connection clears discovered objects, schema mapping and object scope. You'll need to test the connection and run discovery again.</p>,
+    actions: [
+      { label: "Keep current connection", onClick: () => {} },
+      { label: "Change and clear results", variant: "danger", onClick: () => { if (discovering) void cancelDiscovery(); apply(); } },
+    ],
+  });
+
+  const runConfirm = (): ConfirmContent => ({
+    tone: "info", title: "Start validation?", lead: "The run continues in the background. You can follow its progress here.",
+    body: <>
+      <dl>
+        <dt>Source</dt><dd>{describeConnection(source)}</dd>
+        <dt>Target</dt><dd>{describeConnection(target)}</dd>
+        <dt>Schemas</dt><dd>{schemaScopeLabel(sourceSchemas)} → {schemaScopeLabel(targetSchemas)}</dd>
+        <dt>Objects</dt><dd>{scopeSummary}</dd>
+        <dt>Checks</dt><dd>{selectionSummary(fullData, selectedChecks.length)}</dd>
+      </dl>
+      {unmatched > 0 && <ul><li><TriangleAlert size={16} className="text-warning" />{unmatched} source {unmatched === 1 ? "table has" : "tables have"} no target and will be reported as missing</li></ul>}
+    </>,
+    actions: [
+      { label: "Cancel", onClick: () => {} },
+      { label: "Start validation", variant: "primary", onClick: validate },
+    ],
+  });
+
+  const goTo = (next: StepId) => {
+    if (savingMapping.current) return;
+    if (next === step) return;
+    if (!stepUnlocked(next, stage)) {
+      if (next === "review" && reviewBlockedByEmptySource) return setConfirm({
+        tone: "warning", title: EMPTY_SOURCE_TITLE, lead: "Review & validate stays locked until discovery finds at least one source table.",
+        body: <p>{EMPTY_SOURCE_GUIDANCE}</p>,
+        actions: [{ label: "Back to discovery", variant: "primary", onClick: () => setStep("discovery") }],
+      });
+      if (stage === 1) return setConfirm({
+        tone: "warning", title: "Test both connections first", lead: "Discovery reads from both databases, so both connections need to pass a test.",
+        body: <ul>{(["source", "target"] as const).map(side => <li key={side}>{checks[side]?.success ? <CircleCheck size={16} className="text-success" /> : <CircleDashed size={16} className="text-warning" />}{side === "source" ? "Source" : "Target"} · {describeConnection(side === "source" ? source : target)} — {sideStatus(side)}</li>)}</ul>,
+        actions: [{ label: "Stay here", onClick: () => {} }, { label: "Go to connection details", variant: "primary", onClick: () => { setStep("connections"); setConnTab("details"); } }],
+      });
+      if (stage === 3) return setConfirm({
+        tone: "info", title: "Discovery is still running", lead: `${percent}% complete.`,
+        body: <p>Wait for discovery to finish. You'll get a notification when you can continue to review.</p>,
+        actions: [{ label: "OK", variant: "primary", onClick: () => {} }],
+      });
+      return setConfirm({
+        tone: "warning", title: "Run discovery first", lead: "Review & validate needs the discovered objects and mappings.",
+        body: <p>{canDiscover ? "Click Discover & match to read the selected schemas." : "Select at least one source and one target schema, then click Discover & match."} You can continue to review once discovery finishes.</p>,
+        actions: canDiscover
+          ? [{ label: "Not now", onClick: () => setStep("discovery") }, { label: "Discover & match", variant: "primary", onClick: () => { setStep("discovery"); discover(); } }]
+          : [{ label: "Choose schemas", variant: "primary", onClick: () => setStep("discovery") }],
+      });
+    }
+    if (next === "review" && mappingDirty) {
+      savingMapping.current = true;
+      void saveMapping().then(ok => { if (ok) setStep("review"); }).finally(() => { savingMapping.current = false; });
+      return;
+    }
+    setStep(next);
+  };
+
+  const startRun = () => {
+    if (step !== "review") return;
+    if (mappingDirty) {
+      setStep("discovery");
+      return push("Continue to review to save your mapping and scope changes.", "warning");
+    }
+    if (!canValidate) {
+      return push(!selectionIsValid(fullData, selectedChecks.length) ? "Select at least one check." : !hasObjects || !hasMappedSchemas ? "Map at least one schema and include at least one object." : "Validation can't start right now.", "warning");
+    }
+    setConfirm(runConfirm());
+  };
+
+  const pickSaved = (side: Side, conn: SavedConnection) => {
+    const decision = pickDecision(side, conn.id, { source: sourceId, target: targetId }, canBeTarget(conn));
+    if (decision.action === "reject") return push(`${conn.label} is already the ${side === "source" ? "target" : "source"}. Source and target must be different connections.`, "warning");
+    const previous = saved.find(connection => connection.id === (side === "source" ? sourceId : targetId));
+    const apply = () => {
+      setNotices(list => list.filter(notice => notice.side !== side));
+      setStep("connections");
+      if (decision.action === "clear") {
+        (side === "source" ? clearSource : clearTarget)();
+        return push(`${conn.label} removed as ${side}.`, "info");
+      }
+      loadSaved(side, conn);
+      push(previous ? `${side === "source" ? "Source" : "Target"} changed from ${previous.label} to ${conn.label}.` : `${conn.label} is now the ${side}.`, "info");
+      const otherSet = side === "source" ? !!target.host : !!source.host;
+      if (otherSet) push("Source and target selected. Open Connection details to enter passwords and test them.", "info");
+    };
+    if (plan || discovering) return setConfirm(changeConnectionConfirm(apply));
+    apply();
+  };
+
+  // ------------------------------------------------------------------ view
+  const tile = (id: StepId): { tone: StepTone; label: string; desc: string; percent: number } => {
+    const tone = stepTone(id, stage);
+    if (id === "connections") {
+      const passed = (checks.source?.success ? 50 : 0) + (checks.target?.success ? 50 : 0);
+      return { tone, label: TONE_LABEL[tone], desc: stage === 1 ? connStatus : `${describeConnection(source)} → ${describeConnection(target)}`, percent: stage === 1 ? passed : 100 };
+    }
+    if (id === "discovery") {
+      if (stage === 1) return { tone, label: "Locked", desc: "Unlocks when both connections pass", percent: 0 };
+      if (stage === 2) return { tone, label: reviewBlockedByEmptySource ? "No source tables" : "Not started", desc: reviewBlockedByEmptySource ? "Select a source schema with visible tables" : canDiscover ? "Ready to discover the selected schemas" : "Select schemas and run discovery", percent: canDiscover ? 10 : 0 };
+      if (stage === 3) return { tone, label: `Running · ${percent}%`, desc: discoveryProgress?.stage || "Discovering objects", percent };
+      return { tone, label: TONE_LABEL[tone], desc: `${plan?.source.tables ?? 0} source tables · ${scopeSummary}`, percent: 100 };
+    }
+    return { tone, label: tone === "locked" ? "Locked" : report ? "Completed" : "Ready", desc: tone === "locked" ? "Unlocks when source tables are discovered" : reviewSummary(fullData, profile, selectedChecks.length), percent: report ? 100 : 0 };
+  };
+
+  const statusLine: Record<number, [string, string]> = {
+    1: ["Step 1 of 3 · Connections", `${connStatus} · both must pass to continue`],
+    2: ["Step 2 of 3 · Discovery & scope", reviewBlockedByEmptySource ? "No source tables found · Review & validate locked" : canDiscover ? `${schemaScopeLabel(sourceSchemas)} → ${schemaScopeLabel(targetSchemas)} · discovery not started` : "Select source and target schemas, then run discovery"],
+    3: [`Discovering objects… ${percent}%`, "Continue to review when discovery finishes"],
+    4: ["Discovery complete · unsaved mapping changes", "Changes are saved when you continue to review"],
+    5: [progress.running ? "Validation running" : "Ready to validate", `${selectionSummary(fullData, selectedChecks.length)} · ${scopeSummary}`],
+  };
+  const [statusTitle, statusText] = statusLine[stage];
+  const missingSides = (["source", "target"] as const).filter(side => !(side === "source" ? source : target).host);
+  const untestedSides = (["source", "target"] as const).filter(side => (side === "source" ? source : target).host && !checks[side]?.success);
+  const pickedLabel = (side: Side) => saved.find(connection => connection.id === (side === "source" ? sourceId : targetId));
+
   return (
     <>
-      <Topbar title="Run validation" subtitle="Connect · discover · review · validate" />
       <div className="run-validation run-workflow">
         <div className="workflow-steps">
-          <WorkflowStep id="connections" number={1} title="Connections" summary={`${describeConnection(source)} to ${describeConnection(target)}`} open={step === "connections"} complete={connected} onOpen={() => setStep("connections")}>
-            <fieldset disabled={!!busy} className="workflow-fields">
-              <SavedConnectionsPanel compact revealToken={savedToken} source={source} target={target} onSource={useAsSource} onTarget={useAsTarget} onDelete={connection => {
-                if (matchesConnection(connection, source)) clearSource();
-                if (matchesConnection(connection, target)) clearTarget();
-              }} />
-              <div className="grid-2 connection-editors">
-                <ConnectionForm key={`source-${sourceReset}`} title="Source" dbTypes={SOURCE_DB_TYPES} check={checks.source ?? null} onChange={onSource} load={sourceLoad} onSaved={() => setSavedToken(value => value + 1)} onTest={() => testConnection("source")} testing={busy === "test-source"} signedInAs={signedInAccount(source)} onDisconnect={() => disconnectAccount("source")} />
-                <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onSaved={() => setSavedToken(value => value + 1)} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} />
+          <ol className="step-tiles" aria-label="Validation steps">
+            {(["connections", "discovery", "review"] as const).map((id, index) => {
+              const info = tile(id);
+              const opensWarning = id === "review" && reviewBlockedByEmptySource;
+              const clickable = opensWarning || stepUnlocked(id, stage);
+              return <li key={id} className={info.tone === "done" ? "is-done" : undefined}>
+                <button type="button" className={`step-tile step-tile--${info.tone}${step === id ? " is-current" : ""}`} aria-current={step === id ? "step" : undefined}
+                  disabled={busy === "mapping"}
+                  aria-disabled={!clickable || undefined} aria-haspopup={opensWarning ? "dialog" : undefined}
+                  onClick={() => clickable ? goTo(id) : push(`Finish Step ${index} · ${STEP_TITLES[STEP_ORDER_LIST[index - 1]]} to unlock ${STEP_TITLES[id]}.`, "warning")}>
+                  <span className="step-tile__top">
+                    <span className="step-tile__num">{info.tone === "done" ? <Check size={16} /> : info.tone === "locked" ? <Lock size={15} /> : index + 1}</span>
+                    <StepBadge tone={info.tone} label={info.label} spinning={id === "discovery" && stage === 3} />
+                  </span>
+                  <span className="step-tile__label">Step {index + 1}</span>
+                  <span className="step-tile__title">{STEP_TITLES[id]}</span>
+                  <span className="step-tile__desc" title={info.desc}>{info.desc}</span>
+                  <span className="step-tile__bar"><span style={{ width: `${info.percent}%` }} /></span>
+                </button>
+              </li>;
+            })}
+          </ol>
+
+          {/* Step 1 */}
+          <StepCard id="connections" current={step} number={1} icon={Plug} title="Connections" tone={tile("connections").tone} label={tile("connections").label}
+            description="Choose saved connections or enter the details for the source and target, then test both."
+            footer={<>
+              <span className="step-card__hint">{stage === 1 ? <><Lock size={15} />Test both connections to unlock discovery</> : <><CircleCheck size={15} />Connections verified</>}</span>
+              <Button variant="primary" icon={<ArrowRight size={16} />} aria-disabled={stage === 1 || undefined} onClick={() => { if (stage === 1) setGateTried(true); goTo("discovery"); }}>Continue to discovery</Button>
+            </>}>
+            {notices.map(notice => <Banner key={notice.id} tone={notice.tone} title={notice.title} text={notice.text} onDismiss={() => setNotices(list => list.filter(item => item.id !== notice.id))} />)}
+            {stage >= 2
+              ? <Banner tone="success" title="Both connections passed" text="Changing a connection after discovery clears the discovered objects and mappings." />
+              : gateTried && <Banner tone="warning"
+                  title={missingSides.length ? `Choose a ${missingSides.join(" and ")} connection` : untestedSides.length === 2 ? "Source and target haven't been tested" : `${untestedSides[0] === "source" ? "Source" : "Target"} connection hasn't passed a test`}
+                  text={untestedSides.some(side => checks[side] && !checks[side]?.success) ? `${untestedSides.filter(side => checks[side] && !checks[side]?.success).map(side => `${side === "source" ? "Source" : "Target"}: ${checks[side]?.error || "test failed"}`).join(" · ")}` : "Both connections must pass a test before Step 2 unlocks."}
+                  actions={<>
+                    {missingSides.length > 0 && connTab !== "saved" && <Button variant="secondary" size="sm" icon={<ListChecks size={15} />} onClick={() => setConnTab("saved")}>Browse saved connections</Button>}
+                    {connTab === "details" && untestedSides.map(side => <Button key={side} variant="secondary" size="sm" icon={<Plug size={15} />} loading={busy === `test-${side}`} disabled={!!busy} onClick={() => void testConnection(side)}>Test {side}</Button>)}
+                  </>} />}
+
+            <div className="conn-tabs">
+              <div className="conn-tabs__list" role="tablist" aria-label="Connection setup"
+                onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); const next = connTab === "saved" ? "details" : "saved"; setConnTab(next); document.getElementById(`conn-tab-${next}`)?.focus(); } }}>
+                <button type="button" role="tab" id="conn-tab-details" aria-controls="conn-panel-details" aria-selected={connTab === "details"} tabIndex={connTab === "details" ? 0 : -1} onClick={() => setConnTab("details")}>
+                  <SlidersHorizontal size={16} />Connection details
+                  <span className="conn-tabs__dots" aria-hidden>{(["source", "target"] as const).map(side => <i key={side} className={checks[side]?.success ? "is-ok" : gateTried && (side === "source" ? source : target).host ? "is-warn" : undefined} />)}</span>
+                </button>
+                <button type="button" role="tab" id="conn-tab-saved" aria-controls="conn-panel-saved" aria-selected={connTab === "saved"} tabIndex={connTab === "saved" ? 0 : -1} onClick={() => setConnTab("saved")}>
+                  <ListChecks size={16} />Saved connections<span className="conn-tabs__count">{saved.length}</span>
+                </button>
               </div>
-            </fieldset>
-          </WorkflowStep>
-          <WorkflowStep id="discovery" number={2} title="Discovery & Object Scope" summary={plan ? `${plan.source.tables} source tables / ${schemaScopeLabel(sourceSchemas)} / ${scopeSummary}` : "Pending discovery"} open={step === "discovery"} complete={!!plan && hasObjects} onOpen={() => setStep("discovery")}>
-            <fieldset ref={discoverySections} disabled={!!busy} className="workflow-fields">
-              <div className="workflow-section-heading"><h3>Schema scope</h3></div>
-              <p className="field__hint">Choose the schemas to discover on each side. Only these schemas are read; unrelated schemas are never scanned.</p>
-              <div className="schema-scope-grid">
-                <SchemaScopePanel label="Source" engine={source.type} available={sourceAvailable} selected={sourceSchemas} onChange={selected => changeScope("source", selected)} action={<Button variant="secondary" disabled={!checks.source?.success || !!busy} loading={busy === "schemas-source"} onClick={() => void loadSchemas("source")}>Load schemas</Button>} />
-                <SchemaScopePanel label="Target" engine={target.type} available={targetAvailable} selected={targetSchemas} suggested={suggestTargetSchemas(sourceSchemas, targetAvailable, targetSchemas)} onChange={selected => changeScope("target", selected)} action={<Button variant="secondary" disabled={!checks.target?.success || !!busy} loading={busy === "schemas-target"} onClick={() => void loadSchemas("target")}>Load schemas</Button>} />
+
+              <div role="tabpanel" id="conn-panel-saved" aria-labelledby="conn-tab-saved" className="conn-tabs__panel" hidden={connTab !== "saved"}>
+                <div className="pick-summary">
+                  {(["source", "target"] as const).map((side, index) => {
+                    const picked = pickedLabel(side);
+                    const custom = !picked && !!(side === "source" ? source : target).host;
+                    return <div key={side} className="pick-summary__item-wrap">
+                      {index === 1 && <span className="pick-summary__arrow" aria-hidden><ArrowRight size={16} /></span>}
+                      <div className={`pick-summary__item pick-summary__item--${side}${picked ? " is-filled" : ""}`}>
+                        <span className="pick-summary__icon">{side === "source" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}</span>
+                        <span className="pick-summary__text">
+                          <small>{side === "source" ? "Source" : "Target"}</small>
+                          <strong>{picked ? picked.label : custom ? "Custom details" : "Not selected"}</strong>
+                          <span>{picked ? `${connectionEngineNames[picked.type]} · ${picked.database || picked.service || picked.host}` : custom ? "Entered in Connection details" : `Click ${side === "source" ? "Source" : "Target"} on a row below`}</span>
+                        </span>
+                        {picked && <button type="button" className="connections-icon" aria-label={`Clear ${side}`} title={`Clear ${side}`} onClick={() => pickSaved(side, picked)}><X size={15} /></button>}
+                      </div>
+                    </div>;
+                  })}
+                  <Button variant={source.host && target.host ? "primary" : "secondary"} icon={<ArrowRight size={16} />} onClick={() => setConnTab("details")}>{source.host && target.host ? "Review details & test" : "Connection details"}</Button>
+                </div>
+                <SavedConnectionsPanel source={source} target={target} onSource={connection => pickSaved("source", connection)} onTarget={connection => pickSaved("target", connection)} onDelete={connection => {
+                  if (matchesConnection(connection, source)) clearSource();
+                  if (matchesConnection(connection, target)) clearTarget();
+                }} />
+                <button type="button" className="conn-tabs__manage" onClick={() => navigate(`/connections?${new URLSearchParams([...(sourceId ? [["source", sourceId]] : []), ...(targetId ? [["target", targetId]] : [])])}`)}><Settings2 size={14} />Open the Connections page</button>
               </div>
-              <div className="workflow-section-heading"><h3>Discovery</h3><Button variant="secondary" icon={<CheckIcon size={16} />} disabled={!canDiscover || !!busy} loading={busy === "discover"} onClick={discover}>{plan ? "Rediscover" : "Discover & match"}</Button></div>
-              {busy === "discover" && discoveryProgress && <DiscoveryProgress progress={discoveryProgress} />}
-              <InventoryBrowser key={`${source.host}-${source.database}-${source.service}-${source.username}-${target.host}-${target.database}-${target.username}`} request={{...basePayload(), mapping: mappingPayload()}} onLoad={loadPlan} />
-              {plan && <label className="field"><span className="field__label">Metadata mode</span><select className="input" value={discoveryMode} onChange={event => setDiscoveryMode(event.target.value as typeof discoveryMode)}><option value="refresh" disabled={plan.metadata_complete === false}>Refresh selected objects</option><option value="reuse" disabled={plan.metadata_complete === false}>Reuse saved metadata</option><option value="full">Full discovery</option></select></label>}
-              {plan?.metadata_complete === false && <p className="field__hint">Discovery read schema and table names only. Columns, constraints, indexes and other objects are collected when validation runs, limited to the schemas selected above.</p>}
-              {discoveryMode === "reuse" && <p role="alert">Saved metadata may be stale. Schema changes made after discovery will not be detected.</p>}
-              {!connected && <p className="workflow-empty">Connections have not passed testing.</p>}
-              {connected && !plan && <p className="workflow-empty">{canDiscover ? "Discovery has not run." : "Select at least one source schema and one target schema to enable discovery."}</p>}
-              {plan && <>
-                <details className="workflow-details"><summary>Discovery summary</summary><DiscoveryPanel plan={plan} /></details>
-                <details className="workflow-details"><summary>Schema mapping</summary><SchemaMappingPanel plan={plan} value={schemaMap} onChange={onSchemaMap} /></details>
-                <Button variant="secondary" onClick={() => void run("discover", async () => {
-                  const payload = {...basePayload(), mapping: mappingPayload()};
-                  const saved = await api.saveMapping(payload);
-                  const updated = await api.inventoryPlan(payload);
-                  setPlan(updated); setMappingVersion(saved.id);
-                  push("Mapping and scope saved", "success");
-                }).catch(() => {})}>Save mapping and scope</Button>
-                <ObjectScopePanel plan={plan} all={allObjects} included={included} excluded={excluded} schemas={schemaMap} tables={tableMap} onScope={(all, value) => { setAllObjects(all); setIncluded(value); }} onExcluded={setExcluded} onTables={setTableMap} />
-              </>}
-            </fieldset>
-          </WorkflowStep>
-          <WorkflowStep id="review" number={3} title="Review & Validate" summary={`${profile} / ${selectedChecks.length} checks`} open={step === "review"} complete={!!report} onOpen={() => setStep("review")}>
+
+              <div role="tabpanel" id="conn-panel-details" aria-labelledby="conn-tab-details" className="conn-tabs__panel" hidden={connTab !== "details"}>
+                {connectionsLocked && <Banner tone="info" title="Connections are locked after discovery" text="Editing them clears the discovered objects and mappings."
+                  actions={<Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={() => setConfirm(changeConnectionConfirm(() => setConnectionsUnlocked(true)))}>Edit connections</Button>} />}
+                <fieldset disabled={!!busy || connectionsLocked} className="workflow-fields">
+                  <div className="grid-2 connection-editors">
+                    <ConnectionForm key={`source-${sourceReset}`} title="Source" dbTypes={SOURCE_DB_TYPES} check={checks.source ?? null} onChange={onSource} load={sourceLoad} onTest={() => testConnection("source")} testing={busy === "test-source"} signedInAs={signedInAccount(source)} onDisconnect={() => disconnectAccount("source")} />
+                    <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} />
+                  </div>
+                </fieldset>
+              </div>
+            </div>
+          </StepCard>
+
+          {/* Step 2 */}
+          <StepCard id="discovery" current={step} number={2} icon={ScanSearch} title="Discovery & object scope" tone={tile("discovery").tone} label={tile("discovery").label} spinning={stage === 3}
+            description="Pick schemas, discover objects, confirm the mapping and decide what to validate."
+            footer={<>
+              <Button variant="ghost" icon={<ArrowLeft size={16} />} disabled={busy === "mapping"} onClick={() => setStep("connections")}>Back</Button>
+              <span className="step-card__hint">{stage === 2 ? <><Lock size={15} />{reviewBlockedByEmptySource ? "Source tables are required to unlock Review & validate" : "Run discovery to unlock Review & validate"}</> : stage === 3 ? <><LoaderCircle size={15} className="spin" />Waiting for discovery to finish</> : stage === 4 ? <><TriangleAlert size={15} />Changes will be saved when you continue to review</> : stage === 5 ? <><CircleCheck size={15} />Mapping and scope saved</> : null}</span>
+            </>}>
+            {stage === 3 && <Banner tone="info" title="Discovery is running" text="You can stay on this page or come back to this step later. Continue to review when discovery finishes." />}
+            {plan && unmatched > 0 && <Banner tone="warning" title={`${unmatched} source ${unmatched === 1 ? "table needs" : "tables need"} review`} text="They have no matching target table and will be reported as missing in target unless you map or exclude them." />}
             <fieldset disabled={!!busy} className="workflow-fields">
-              <ProfileSelector value={profile} selected={selectedChecks} onChange={(value, selection) => { setProfile(value); setSelectedChecks(selection); }} />
-              <section className="workflow-review"><h3>Run summary</h3>
-                <label className="field"><span className="field__label">Migration name</span><input className="input" value={name} onChange={event => setName(event.target.value)} /></label>
-                <dl><div><dt>Source</dt><dd>{describeConnection(source)}</dd></div><div><dt>Target</dt><dd>{describeConnection(target)}</dd></div><div><dt>Source schemas</dt><dd>{schemaScopeLabel(sourceSchemas)}</dd></div><div><dt>Target schemas</dt><dd>{schemaScopeLabel(targetSchemas)}</dd></div><div><dt>Included</dt><dd>{allObjects ? "All objects" : included || "None"}</dd></div><div><dt>Excluded</dt><dd>{excluded || "None"}</dd></div><div><dt>Connection test</dt><dd>{connected ? "Passed" : "Required"}</dd></div><div><dt>Discovery</dt><dd>{plan ? "Complete" : "Required"}</dd></div></dl>
+              <section className="step-sub">
+                <header className="step-sub__head"><span className="step-sub__letter">A</span><h3>Schema scope</h3><span>Only selected schemas are read</span></header>
+                <div className="step-sub__body">
+                  <div className="schema-scope-grid">
+                    <SchemaScopePanel label="Source" engine={source.type} available={sourceAvailable} selected={sourceSchemas} onChange={selected => changeScope("source", selected)} action={<Button variant="secondary" disabled={!checks.source?.success || !!busy} loading={busy === "schemas-source"} onClick={() => void loadSchemas("source")}>Load schemas</Button>} />
+                    <SchemaScopePanel label="Target" engine={target.type} available={targetAvailable} selected={targetSchemas} suggested={suggestTargetSchemas(sourceSchemas, targetAvailable, targetSchemas)} onChange={selected => changeScope("target", selected)} action={<Button variant="secondary" disabled={!checks.target?.success || !!busy} loading={busy === "schemas-target"} onClick={() => void loadSchemas("target")}>Load schemas</Button>} />
+                  </div>
+                </div>
               </section>
             </fieldset>
-          </WorkflowStep>
+
+            <section className="step-sub">
+              <header className="step-sub__head"><span className="step-sub__letter">B</span><h3>Discover &amp; match</h3>{plan && !discovering && <span>{plan.source.tables} source · {plan.target.tables} target tables</span>}</header>
+              <div className="step-sub__body">
+                {discovering && discoveryProgress
+                  ? <div className="discovery-running">
+                      <DiscoveryProgress progress={discoveryProgress} />
+                      <Button variant="secondary" size="sm" icon={<X size={15} />} onClick={() => setConfirm({
+                        tone: "danger", title: "Cancel discovery?", lead: "Progress so far will be discarded.",
+                        body: <p>Open database connections are closed. You'll need to run discovery again before you can validate.</p>,
+                        actions: [{ label: "Keep running", onClick: () => {} }, { label: "Cancel discovery", variant: "danger", onClick: () => void cancelDiscovery() }],
+                      })}>Cancel</Button>
+                    </div>
+                  : !plan
+                    ? <div className="step-empty">
+                        <span className="step-empty__icon"><ScanSearch size={22} /></span>
+                        <strong role={reviewBlockedByEmptySource ? "alert" : undefined}>{reviewBlockedByEmptySource ? EMPTY_SOURCE_TITLE : connected ? "Discovery hasn't run yet" : "Connections have not passed testing"}</strong>
+                        <p>{reviewBlockedByEmptySource ? EMPTY_SOURCE_GUIDANCE : connected ? canDiscover ? "Reads tables and other objects in the selected schemas and matches source to target." : "Select at least one source schema and one target schema to enable discovery." : "Test both connections in Step 1 first."}</p>
+                        <Button variant="primary" icon={<ScanSearch size={16} />} disabled={!canDiscover || !!busy} onClick={discover}>Discover &amp; match</Button>
+                      </div>
+                    : <div className="discovery-done">
+                        <div className="discovery-stats">
+                          <div><strong>{plan.source.tables}</strong><span>Source tables</span></div>
+                          <div><strong>{plan.target.tables}</strong><span>Target tables</span></div>
+                          <div className="is-ok"><strong>{Math.max(0, plan.source.tables - unmatched)}</strong><span>Matched</span></div>
+                          <div className={unmatched ? "is-warn" : undefined}><strong>{unmatched}</strong><span>Need review</span></div>
+                        </div>
+                        <Button variant="secondary" icon={<Settings2 size={16} />} disabled={!canDiscover || !!busy} onClick={discover}>Rediscover</Button>
+                      </div>}
+                <fieldset ref={discoverySections} disabled={!!busy} className="workflow-fields">
+                  <InventoryBrowser key={`${source.host}-${source.database}-${source.service}-${source.username}-${target.host}-${target.database}-${target.username}`} request={{...basePayload(), mapping: mappingPayload()}} onLoad={loadPlan} />
+                  {plan && <label className="field"><span className="field__label">Metadata mode</span><select className="input" value={discoveryMode} onChange={event => setDiscoveryMode(event.target.value as typeof discoveryMode)}><option value="refresh" disabled={plan.metadata_complete === false}>Refresh selected objects</option><option value="reuse" disabled={plan.metadata_complete === false}>Reuse saved metadata</option><option value="full">Full discovery</option></select></label>}
+                  {plan?.metadata_complete === false && <p className="field__hint">Discovery read schema and table names only. Columns, constraints, indexes and other objects are collected when validation runs, limited to the schemas selected above.</p>}
+                  {discoveryMode === "reuse" && <p role="alert">Saved metadata may be stale. Schema changes made after discovery will not be detected.</p>}
+                  {plan && <details className="workflow-details"><summary>Discovery summary</summary><DiscoveryPanel plan={plan} /></details>}
+                </fieldset>
+              </div>
+            </section>
+
+            <section className={`step-sub${plan ? "" : " is-locked"}`} id="mapping-scope">
+              <header className="step-sub__head"><span className="step-sub__letter">C</span><h3>Mapping &amp; object scope</h3>{plan && (mappingDirty ? <Badge tone="warning">Unsaved changes</Badge> : <span className="step-sub__saved"><CircleCheck size={14} />Saved</span>)}</header>
+              <div className="step-sub__body">
+                {!plan ? <p className="step-locked"><Lock size={15} />Available after discovery finishes</p>
+                  : <fieldset disabled={!!busy} className="workflow-fields">
+                      <details className="workflow-details" open><summary>Schema mapping</summary><SchemaMappingPanel plan={plan} value={schemaMap} onChange={onSchemaMap} /></details>
+                      <ObjectScopePanel plan={plan} all={allObjects} included={included} excluded={excluded} schemas={schemaMap} tables={tableMap} onScope={(all, value) => { setAllObjects(all); setIncluded(value); }} onExcluded={setExcluded} onTables={setTableMap} />
+                    </fieldset>}
+              </div>
+            </section>
+
+            {mappingDirty && <div className="unsaved-bar" role="status">
+              <TriangleAlert size={18} />
+              <p><strong>Unsaved changes</strong> · Your mapping and scope will be saved when you continue to review.</p>
+              <Button variant="ghost" size="sm" disabled={!!busy} onClick={discardMapping}>Discard</Button>
+            </div>}
+          </StepCard>
+
+          {/* Step 3 */}
+          <StepCard id="review" current={step} number={3} icon={ListChecks} title="Review & validate" tone={tile("review").tone} label={tile("review").label}
+            description="Choose the checks, estimate the time if you like, review the run, then start validation."
+            footer={<>
+              <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={() => setStep("discovery")}>Back</Button>
+              <span className="step-card__hint"><Info size={15} />Use <b>Run</b> below when ready</span>
+            </>}>
+            <fieldset disabled={!!busy} className="workflow-fields">
+              {!fullDataPairSupported(source.type, target.type) && (() => {
+                const notice = fullDataPairNotice(source.type ? connectionEngineNames[source.type] : "an unknown database", target.type ? connectionEngineNames[target.type] : "an unknown database", fullData);
+                return <Banner tone="warning" title={notice.title} text={notice.text} />;
+              })()}
+              <ProfileSelector value={profile} selected={selectedChecks} onChange={(value, selection) => { setProfile(value); setSelectedChecks(selection); }} rowComparison={rowComparison} onRowComparison={setRowComparison} rowComparisonDisabledReason={fullDataPairSupported(source.type, target.type) ? null : FULL_DATA_PAIR_REASON} />
+              <EstimateSection estimate={estimate} estimating={estimating} estimateError={estimateError} canEstimate={connected && !!plan && hasMappedSchemas && hasObjects && !progress.running && selectionIsValid(fullData, selectedChecks.length)} onEstimate={() => void estimateRun()} allowedTables={allowUnindexed} onAllowTable={(table, on) => setAllowUnindexed(current => toggleAllowed(current, table, on))} />
+              <div className="review-grid">
+                <section className="workflow-review step-sub"><header className="step-sub__head"><h3>Run summary</h3><Button variant="ghost" size="sm" icon={<Pencil size={14} />} onClick={() => setStep("connections")}>Edit</Button></header>
+                  <div className="step-sub__body">
+                    <label className="field"><span className="field__label">Migration name</span><input className="input" value={name} onChange={event => setName(event.target.value)} /></label>
+                    <dl><div><dt>Source</dt><dd>{describeConnection(source)}</dd></div><div><dt>Target</dt><dd>{describeConnection(target)}</dd></div><div><dt>Source schemas</dt><dd>{schemaScopeLabel(sourceSchemas)}</dd></div><div><dt>Target schemas</dt><dd>{schemaScopeLabel(targetSchemas)}</dd></div>
+                      <div className="workflow-review__tables"><dt>Included tables ({selectedTables.length})</dt><dd>{selectedTables.length
+                        ? <ul className="workflow-review__table-list" aria-label="Included tables" tabIndex={0}>{selectedTables.map(table => <li key={table}>{table}</li>)}</ul>
+                        : "None selected"}</dd></div>
+                    </dl>
+                  </div>
+                </section>
+                <section className="step-sub"><header className="step-sub__head"><h3>Pre-flight checklist</h3></header>
+                  <ul className="preflight step-sub__body">
+                    <PreflightItem ok={connected} title="Connections tested" detail={connected ? `${checks.source?.latency_ms ?? "–"} ms · ${checks.target?.latency_ms ?? "–"} ms` : "Test both connections in Step 1"} />
+                    <PreflightItem ok={!!plan} title="Discovery complete" detail={plan ? `${plan.source.tables} source tables · ${schemaScopeLabel(sourceSchemas)}` : "Run Discover & match in Step 2"} />
+                    <PreflightItem ok={!mappingDirty} title={mappingDirty ? "Mapping changes not saved" : "Mapping & scope saved"} detail={mappingDirty ? "Return to Step 2 and continue to review" : scopeSummary} />
+                    <PreflightItem ok={unmatched === 0} title={unmatched ? `${unmatched} source ${unmatched === 1 ? "table" : "tables"} without a target` : "Every source table has a target"} detail={unmatched ? "Reported as missing in target" : "Matched by discovery or mapping"} />
+                    <PreflightItem ok={selectionIsValid(fullData, selectedChecks.length)} title="Checks selected" detail={selectionSummary(fullData, selectedChecks.length)} />
+                    {fullData && <PreflightItem ok={!pairBlocked} title={pairBlocked ? "Pair not supported by the full data comparison" : "Oracle → PostgreSQL pair"} detail={pairBlocked ? "Untick it or change the connections" : "The full data comparison supports this pair"} />}
+                    <PreflightItem ok={!!estimate} title={estimate ? "Time estimated" : "Time not estimated"} detail={estimate ? `About ${grandTotalLine(estimate)} for the selected checks` : "Optional: use Estimate time above"} />
+                  </ul>
+                </section>
+              </div>
+            </fieldset>
+          </StepCard>
         </div>
+
         <footer className="workflow-actionbar">
-          <div className="workflow-actionbar__summary"><strong>{selectedChecks.length} checks selected</strong><span>{scopeSummary}{busy ? ` / ${busy.startsWith("test-") ? "Testing connection" : busy.startsWith("schemas-") ? "Loading schemas" : busy === "discover" ? `Discovering objects${discoveryProgress?.percent != null ? ` ${Math.round(discoveryProgress.percent)}%` : ""}` : "Validation running"}` : ""}</span></div>
+          <div className="workflow-actionbar__status">
+            <span className="mini-steps" aria-hidden>{(["connections", "discovery", "review"] as const).map(id => { const tone = stepTone(id, stage); return <i key={id} className={tone === "done" ? "is-done" : tone === "warn" ? "is-warn" : step === id ? "is-current" : undefined} />; })}</span>
+            <span className="workflow-actionbar__summary"><strong>{statusTitle}</strong><span>{statusText}</span></span>
+          </div>
           <div className="workflow-actionbar__buttons">
-            {(progress.running || progress.done) && <Button variant="secondary" onClick={() => setResultsOpen(true)}>{progress.running ? "View progress" : "View last run"}</Button>}
-            {step === "connections" && <Button variant="secondary" icon={<ArrowRight size={16} />} disabled={!!busy || !connected} onClick={() => setStep("discovery")}>Continue to discovery</Button>}
-            {step === "discovery" && <Button variant="secondary" icon={plan ? <ArrowRight size={16} /> : <CheckIcon size={16} />} loading={busy === "discover"} disabled={!!busy || !connected || (!plan && !canDiscover) || (!!plan && !hasObjects)} onClick={plan ? () => setStep("review") : discover}>{plan ? "Review selection" : "Discover & match"}</Button>}
-            <Button variant="primary" icon={<PlayIcon size={16} />} loading={busy === "validate"} disabled={!canValidate} onClick={validate}>Run validation</Button>
+            {(progress.running || progress.done) && <Button variant="secondary" onClick={openResults}>{progress.running ? "View progress" : "View last run"}</Button>}
+            {progress.running && runId && <Button variant="danger" size="sm" icon={<X size={15} />} disabled={cancelling} onClick={askCancel}>{cancelling ? "Cancelling…" : CANCEL_RUN_LABEL}</Button>}
+            {canResume && <Button variant="secondary" icon={<PlayIcon size={16} />} onClick={() => void resumeInterrupted()}>{RESUME_LABEL}</Button>}
+            {step === "discovery" && <Button variant={reviewBlockedByEmptySource ? "secondary" : "primary"} icon={<ArrowRight size={16} />} loading={busy === "mapping"} aria-disabled={!runReady && !reviewBlockedByEmptySource || undefined} aria-haspopup={reviewBlockedByEmptySource ? "dialog" : undefined} onClick={() => goTo("review")}>Continue to review</Button>}
+            {step === "review" && runReady && <Button variant="primary" className="run-button" icon={<PlayIcon size={16} />} loading={busy === "validate"} disabled={!!busy || progress.running || pairBlocked} title={pairBlocked ? "The full data comparison only supports an Oracle source and a PostgreSQL target" : undefined} onClick={startRun}>Run</Button>}
           </div>
         </footer>
       </div>
-      <dialog ref={resultsDialog} className="workflow-results" aria-labelledby="workflow-results-title" onCancel={() => setResultsOpen(false)} onClose={() => setResultsOpen(false)}>
-        <header><h2 id="workflow-results-title">{progress.running ? "Validation in progress" : "Validation results"}</h2><button type="button" className="connections-icon" aria-label="Close results" title="Close results" onClick={() => setResultsOpen(false)}><X size={18} /></button></header>
-        <RunProgress running={progress.running} done={progress.done} success={progress.success} runId={runId} outcome={report?.overall_status} />
-        {progressError && <p role="status">{progressError}</p>}
-        {report && <Card title="Results" actions={<Badge tone={statusTone(report.overall_status)}>OVERALL: {report.overall_status}</Badge>}><ResultsPanel report={report} /></Card>}
-      </dialog>
+      <ConfirmDialog content={confirm} onClose={() => setConfirm(null)} />
+      <KeyCheckDialog tables={keyDialog} onProceed={proceedAfterKeyCheck} onCancel={() => setKeyDialog(null)} />
     </>
   );
 }
 
-function WorkflowStep({ id, number, title, summary, open, complete, onOpen, children }: { id: string; number: number; title: string; summary: string; open: boolean; complete: boolean; onOpen: () => void; children: ReactNode }) {
-  return <section className={`workflow-step${open ? " is-open" : ""}`}>
-    <h2><button className="workflow-step__toggle" id={`step-${id}`} type="button" aria-expanded={open} aria-controls={`body-${id}`} onClick={onOpen}>
-      <span className={`workflow-step__number${complete ? " is-complete" : ""}`}>{complete ? <Check size={16} /> : number}</span><span className="workflow-step__title">{title}<small>{summary}</small></span>{open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-    </button></h2>
-    <div className="workflow-step__body" id={`body-${id}`} role="region" aria-labelledby={`step-${id}`} hidden={!open}>{children}</div>
+const STEP_ORDER_LIST: StepId[] = ["connections", "discovery", "review"];
+const BADGE_ICON: Record<StepTone, LucideIcon> = { done: CircleCheck, progress: LoaderCircle, warn: TriangleAlert, locked: Lock, ready: LockOpen };
+
+function StepBadge({ tone, label, spinning = false }: { tone: StepTone; label: string; spinning?: boolean }) {
+  const Icon = BADGE_ICON[tone];
+  return <span className={`step-badge step-badge--${tone}`}><Icon size={13} className={spinning ? "spin" : undefined} />{label}</span>;
+}
+
+function StepCard({ id, current, number, icon: Icon, title, description, tone, label, spinning, footer, children }: {
+  id: StepId; current: StepId; number: number; icon: LucideIcon; title: string; description: string; tone: StepTone; label: string; spinning?: boolean; footer: ReactNode; children: ReactNode;
+}) {
+  // Every step stays mounted (only hidden) so connection forms and mappings keep their state.
+  return <section className="step-card" aria-labelledby={`step-card-${id}`} hidden={current !== id}>
+    <header className="step-card__head">
+      <span className="step-card__icon"><Icon size={20} /></span>
+      <div className="step-card__titles"><p>Step {number} of 3</p><h2 id={`step-card-${id}`}>{title}</h2><span>{description}</span></div>
+      <StepBadge tone={tone} label={label} spinning={spinning} />
+    </header>
+    <div className="step-card__body">{children}</div>
+    <footer className="step-card__foot">{footer}</footer>
   </section>;
+}
+
+function Banner({ tone, title, text, actions, onDismiss }: { tone: "info" | "warning" | "danger" | "success"; title: string; text: string; actions?: ReactNode; onDismiss?: () => void }) {
+  const Icon = tone === "success" ? CircleCheck : tone === "danger" ? CircleX : tone === "warning" ? TriangleAlert : Info;
+  return <div className={`banner banner--${tone}`} role={tone === "danger" || tone === "warning" ? "alert" : "status"}>
+    <Icon size={18} />
+    <div className="banner__text"><strong>{title}</strong><p>{text}</p></div>
+    {(actions || onDismiss) && <div className="banner__actions">{actions}{onDismiss && <button type="button" className="banner__dismiss" aria-label="Dismiss" onClick={onDismiss}><X size={16} /></button>}</div>}
+  </div>;
+}
+
+function PreflightItem({ ok, title, detail }: { ok: boolean; title: string; detail: string }) {
+  return <li className={ok ? "is-ok" : "is-warn"}>{ok ? <CircleCheck size={16} /> : <TriangleAlert size={16} />}<span><strong>{title}</strong><small>{detail}</small></span></li>;
 }

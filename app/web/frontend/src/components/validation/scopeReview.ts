@@ -139,6 +139,18 @@ export function scopeMatcher(scope: ScopeState): (id: string) => boolean {
   return id => (scope.all || hit(included, id)) && !hit(excluded, id);
 }
 
+export function includedTables(plan: PlanResponse, scope: ScopeState, schemas: Record<string, string>): string[] {
+  const included = scopeMatcher(scope);
+  const skippedSchemas = new Set(Object.entries(schemas).filter(([, target]) => !target.trim()).map(([source]) => lower(source)));
+  return plan.schema_matches.flatMap(match => {
+    if (skippedSchemas.has(lower(match.source))) return [];
+    return [...match.matched_tables.map(table => table.source), ...match.unmatched_source_tables]
+      .sort((a, b) => a.localeCompare(b))
+      .map(table => `${match.source}.${table}`)
+      .filter(included);
+  });
+}
+
 export function setInclusion(scope: ScopeState, ids: string[], checked: boolean): ScopeState {
   const keys = new Set(ids.map(lower));
   if (checked) {
@@ -181,91 +193,8 @@ export function rowVisible(row: ReviewRow, included: boolean, filter: StatusFilt
   }
 }
 
-/* ------------------------------------------------------------------ CSV */
-
-const csvField = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-
-export function toCsv(groups: ReviewGroup[], scope: ScopeState): string {
-  const included = scopeMatcher(scope);
-  const lines = [["schema", "source_table", "target_table", "suggested_target", "status", "included"].join(",")];
-  for (const group of groups) {
-    for (const row of group.rows) {
-      lines.push([row.schema, row.table, row.target, row.suggestion ? `${group.targetSchema}.${row.suggestion.target}` : "", row.state, String(included(row.id))].map(csvField).join(","));
-    }
-  }
-  return lines.join("\n");
-}
-
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], field = "", quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (quoted) {
-      if (char === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (char === '"') quoted = false;
-      else field += char;
-    } else if (char === '"') quoted = true;
-    else if (char === ",") { row.push(field); field = ""; }
-    else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); field = "";
-      if (row.some(value => value.trim())) rows.push(row);
-      row = [];
-    } else field += char;
-  }
-  row.push(field);
-  if (row.some(value => value.trim())) rows.push(row);
-  return rows;
-}
-
 export function withOverride(overrides: Record<string, string>, id: string, target: string | null): Record<string, string> {
   const next = Object.fromEntries(Object.entries(overrides).filter(([key]) => lower(key) !== lower(id)));
   if (target) next[id] = target;
   return next;
-}
-
-export interface ImportResult {
-  overrides: Record<string, string>;
-  scope: ScopeState;
-  applied: number;
-  rejected: string[];
-}
-
-// Apply an edited export: target_table remaps a table to an unmapped target; included toggles scope.
-export function applyImport(groups: ReviewGroup[], scope: ScopeState, overrides: Record<string, string>, text: string): ImportResult {
-  const rows = parseCsv(text);
-  const header = (rows[0] ?? []).map(name => lower(name.trim()));
-  const column = (name: string) => header.indexOf(name);
-  const [schemaAt, tableAt, targetAt, includedAt] = [column("schema"), column("source_table"), column("target_table"), column("included")];
-  if (schemaAt < 0 || tableAt < 0) throw new Error("The CSV needs schema and source_table columns.");
-  const known = new Map(groups.flatMap(group => group.rows.map(row => [lower(row.id), { row, group }] as const)));
-  const pool = new Map(groups.flatMap(group => group.unmapped.map(table => [lower(`${group.targetSchema}.${table}`), `${group.targetSchema}.${table}`] as const)));
-  let next = overrides;
-  const include: string[] = [], exclude: string[] = [], rejected: string[] = [];
-  let applied = 0;
-  for (const cells of rows.slice(1)) {
-    const id = `${(cells[schemaAt] ?? "").trim()}.${(cells[tableAt] ?? "").trim()}`;
-    const entry = known.get(lower(id));
-    if (!entry) { rejected.push(`${id}: not part of this plan`); continue; }
-    let changed = false;
-    const raw = targetAt < 0 ? undefined : (cells[targetAt] ?? "").trim();
-    if (raw === "") {
-      if (entry.row.state === "mapped") { next = withOverride(next, entry.row.id, null); changed = true; }
-    } else if (raw !== undefined) {
-      const qualified = raw.includes(".") ? raw : `${entry.group.targetSchema}.${raw}`;
-      if (lower(qualified) !== lower(entry.row.target)) {
-        const hit = pool.get(lower(qualified));
-        if (!hit) { rejected.push(`${id}: ${raw} is not an unmapped target table`); continue; }
-        pool.delete(lower(qualified));
-        next = withOverride(next, entry.row.id, hit);
-        changed = true;
-      }
-    }
-    const flag = includedAt < 0 ? "" : lower((cells[includedAt] ?? "").trim());
-    if (["true", "yes", "1"].includes(flag)) { include.push(entry.row.id); changed = true; }
-    if (["false", "no", "0"].includes(flag)) { exclude.push(entry.row.id); changed = true; }
-    if (changed) applied++;
-  }
-  return { overrides: next, scope: setInclusion(setInclusion(scope, include, true), exclude, false), applied, rejected };
 }

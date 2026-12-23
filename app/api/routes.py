@@ -23,17 +23,30 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from app.core.catalog import Catalog
 from app.core.exceptions import MigrationValidatorError
 from app.core.logging import get_logger
-from app.core.progress import ProgressReporter, ProgressTracker
+from app.core.progress import (
+    OperationCancelled,
+    ProgressReporter,
+    ProgressTracker,
+    run_progress,
+    run_progress_key,
+)
+from app.discovery.database_discovery import require_source_tables
 from app.mapping.auto_matcher import _match_one, _match_tables, build_plan
-from app.reporting.report_builder import ValidationReport
+from app.reporting.report_builder import ValidationReport, report_mode
+from app.reporting.report_view import SCHEMA_PATH, TEXT
+from app.reporting.xlsx_report import XLSX_MIME
 from app.schemas.api import (
     ConnectionCheck,
     ConnectionInput,
     DiscoverResponse,
+    EstimateResponse,
+    KeyCheckResponse,
     MappingInput,
     MigrationRequest,
     PlanResponse,
     ReportListItem,
+    RunProgressResponse,
+    RunTableProgress,
     SavedConnectionInput,
     SchemaListResponse,
     SchemaMatch,
@@ -42,14 +55,23 @@ from app.schemas.api import (
 )
 from app.services.background_validation import ValidationBusyError
 from app.services.discovery_service import DiscoveryService
+from app.services.estimate_service import EstimateService
+from app.services.key_check_service import KeyCheckService
 from app.services.migration_service import MigrationService
 from app.services.report_service import ReportService
+from app.services.resume_service import ResumeRefused, check_resume
 from app.services.run_log_service import RunAlreadyExistsError, RunLogService
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api", tags=["validation"])
 
+_PROGRESS_FIELDS = frozenset({
+    "state", "rows_done", "est_rows", "rows_per_sec", "eta_seconds", "partitions_done",
+    "partitions_total", "mismatches"})
+
 _migration_service = MigrationService()
+_estimate_service = EstimateService()
+_key_check_service = KeyCheckService()
 _discovery_service = DiscoveryService()
 _report_service = ReportService()
 _run_logs = RunLogService()
@@ -185,11 +207,14 @@ def plan(
     validation time. Without a scope, the legacy full discovery is retained.
 
     A client-chosen ``progress_id`` lets the caller poll ``/plan/progress/{id}`` while
-    this request is running.
+    this request is running, and cancel it with ``/plan/progress/{id}/cancel``.
     """
     progress = _progress.begin(progress_id, PLAN_STAGES)
     try:
         response = _plan(request, progress)
+    except OperationCancelled as exc:
+        progress.cancelled()
+        raise HTTPException(status_code=409, detail="Discovery cancelled") from exc
     except HTTPException as exc:
         progress.fail(str(exc.detail))
         raise
@@ -209,6 +234,19 @@ def plan_progress(progress_id: str = Path(pattern=PROGRESS_ID)) -> dict[str, Any
     return snapshot
 
 
+@router.post("/plan/progress/{progress_id}/cancel", status_code=202)
+def cancel_plan(progress_id: str = Path(pattern=PROGRESS_ID)) -> dict[str, Any]:
+    """Stop a running Discover & match request at its next progress checkpoint.
+
+    Open database connections are closed as the request unwinds; the request itself then
+    answers 409. A request that already finished is reported unchanged.
+    """
+    snapshot = _progress.cancel(progress_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="No progress recorded for this id.")
+    return snapshot
+
+
 def _plan(request: MigrationRequest, progress: ProgressReporter) -> PlanResponse:
     config = request.to_migration_config()
     scoped = config.source_schemas is not None or config.target_schemas is not None
@@ -223,12 +261,15 @@ def _plan(request: MigrationRequest, progress: ProgressReporter) -> PlanResponse
                 require_all_schemas=scoped, **reporting(0),
             )
         )
+        require_source_tables(source)
         target = _run(
             _discovery_service.discover(
                 config.target, config.target_schemas, **detail,
                 require_all_schemas=scoped, **reporting(1),
             )
         )
+    except OperationCancelled:
+        raise
     except MigrationValidatorError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # driver / connectivity failures
@@ -351,7 +392,10 @@ def inventory_plan(request: MigrationRequest):
     catalog = Catalog()
     try:
         source = catalog.load_inventory(request.source_inventory_id, request.source)
+        require_source_tables(source)
         target = catalog.load_inventory(request.target_inventory_id, request.target)
+    except MigrationValidatorError as exc:
+        raise HTTPException(400, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     response = build_plan(source, target)
@@ -422,6 +466,86 @@ def submit_validation(
     return {"run_id": identifier, "status_url": f"/api/runs/{identifier}"}
 
 
+@router.post("/runs/{run_id}/resume", status_code=202)
+def resume_run(
+    run_id: str,
+    request: MigrationRequest,
+    http_request: Request,
+    new_run_id: str | None = Query(None, pattern=r"^[a-f0-9]{12,32}$"),
+) -> dict:
+    """Continue an interrupted or failed full data run as a new run.
+
+    The body is the run's configuration again (passwords are never stored). Ranges the original
+    run completed are reused; the rest is compared again.
+    """
+    worker = getattr(http_request.app.state, "validation_worker", None)
+    if worker is None:
+        raise HTTPException(503, "Background validation worker is unavailable")
+    config = request.to_migration_config()
+    try:
+        resume_count = check_resume(Catalog(), run_id, config)
+        identifier = worker.submit(config, new_run_id, resumed_from=run_id,
+                                   resume_count=resume_count)
+    except ResumeRefused as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    except ValidationBusyError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RunAlreadyExistsError as exc:
+        raise HTTPException(409, "Run ID already exists") from exc
+    except Exception as exc:
+        raise HTTPException(
+            503, "Unable to resume the validation; check run history before retrying",
+        ) from exc
+    return {"run_id": identifier, "status_url": f"/api/runs/{identifier}",
+            "resumed_from": run_id}
+
+
+@router.post("/runs/{run_id}/cancel", status_code=202)
+def cancel_run(run_id: str, http_request: Request) -> dict:
+    """Stop the active validation ``run_id``.
+
+    The run ends in the ``cancelled`` state with a report of what was compared so far, which
+    says that it was cancelled. Only the run that is active right now can be cancelled.
+    """
+    worker = getattr(http_request.app.state, "validation_worker", None)
+    if worker is None:
+        raise HTTPException(503, "Background validation worker is unavailable")
+    if _run_logs.get(run_id) is None:
+        raise HTTPException(404, "Run not recorded or logs expired")
+    if not worker.cancel(run_id):
+        raise HTTPException(409, "This run is not running, so it cannot be cancelled")
+    return {"run_id": run_id, "state": "cancelling"}
+
+
+@router.post("/validations/estimate", response_model=EstimateResponse)
+def estimate_validation(
+    request: MigrationRequest,
+    calibrate: bool = Query(True, description="Stream the largest table briefly to measure speed"),
+) -> EstimateResponse:
+    """Estimated duration of the selected checks (the same body as ``POST /validations``)."""
+    try:
+        return _run(_estimate_service.estimate(request.to_migration_config(), calibrate=calibrate))
+    except MigrationValidatorError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        logger.error("estimate_failed", extra={"error": type(exc).__name__})
+        raise HTTPException(500, "The estimate could not be computed") from exc
+
+
+@router.post("/validations/key-check", response_model=KeyCheckResponse)
+def key_check_validation(request: MigrationRequest) -> KeyCheckResponse:
+    """Per table: is the comparison key served by an index on each side (metadata only)."""
+    if request.mode != "full_data" and not request.include_row_comparison:
+        raise HTTPException(422, "The key check is available when every row is compared")
+    try:
+        return _run(_key_check_service.check(request.to_migration_config()))
+    except MigrationValidatorError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        logger.error("key_check_failed", extra={"error": type(exc).__name__})
+        raise HTTPException(500, "The key check could not be completed") from exc
+
+
 @router.post("/validate", response_model=ValidationReport)
 def validate(
     request: MigrationRequest,
@@ -464,6 +588,76 @@ def get_run(run_id: str) -> dict:
     if run is None:
         raise HTTPException(status_code=404, detail="Run not recorded or logs expired")
     return _catalog_run_state(run, Catalog())
+
+
+@router.get("/runs/{run_id}/progress", response_model=RunProgressResponse)
+def run_progress_snapshot(run_id: str) -> RunProgressResponse:
+    """Latest per-table progress of a full data run (live snapshot, else the last events)."""
+    run = get_run(run_id)
+    live = run_progress.get(run_progress_key(run_id))
+    if live and live.get("tables"):
+        return RunProgressResponse(
+            run_id=run_id, state=run["state"], source="live",
+            tables=[RunTableProgress(table=name, **{key: value for key, value in snapshot.items()
+                                                    if key in _PROGRESS_FIELDS})
+                    for name, snapshot in sorted(live["tables"].items())])
+    progress = _run_logs.latest_by_table(run_id, {"full_compare_progress"})
+    finished = _run_logs.latest_by_table(run_id, {"full_compare_table_finished"})
+    queued = _run_logs.latest_by_table(run_id, {"full_compare_table_queued"})
+    skipped = _run_logs.latest_by_table(run_id, {"full_compare_table_skipped"})
+    tables = []
+    for name in sorted({*progress, *finished, *queued, *skipped}):
+        details = progress[name]["details"] if name in progress else {}
+        snapshot = {key: details[key] for key in _PROGRESS_FIELDS if key in details}
+        state = "running" if name in progress else "pending"
+        if name in skipped:
+            state = "skipped"
+        if name in finished:
+            done = finished[name]["details"]
+            snapshot["mismatches"] = done.get("mismatches", snapshot.get("mismatches", 0))
+            state = ("cancelled" if done.get("status") == "CANCELLED" else "completed"
+                     if done.get("status") in {"PASS", "WARNING", "FAIL"} else "failed")
+        tables.append(RunTableProgress(table=name, **{**snapshot, "state": state}))
+    return RunProgressResponse(run_id=run_id, state=run["state"],
+                               source="events" if tables else "none", tables=tables)
+
+
+@router.get("/runs/{run_id}/mismatches/{table:path}")
+def download_mismatches(run_id: str, table: str) -> StreamingResponse:
+    """Stream a table's mismatch keys (JSON lines, keys only) of a full data run.
+
+    The table must have a full-data result in the run; the files are the ones that result lists,
+    and each must resolve inside the mismatch directory.
+    """
+    from app.validators._mismatch_files import mismatch_root
+
+    get_run(run_id)
+    files = Catalog().mismatch_files(run_id, table)
+    if files is None:
+        raise HTTPException(status_code=404, detail="No full data result for this table")
+    root = mismatch_root().resolve()
+    paths = []
+    # Files of a resumed run come from several runs: order them by range, not by run.
+    for name in sorted(files, key=lambda item: (item.rsplit("/", 1)[-1], item)):
+        path = (root / name).resolve()
+        if root not in path.parents:
+            raise HTTPException(status_code=404, detail="Mismatch file not available")
+        if path.is_file():
+            paths.append(path)
+    if not paths:
+        raise HTTPException(status_code=404, detail="No mismatch keys were recorded for this table")
+
+    def chunks():
+        for path in paths:
+            with path.open("rb") as handle:
+                while block := handle.read(1 << 16):
+                    yield block
+
+    safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in table)
+    return StreamingResponse(
+        chunks(), media_type="application/x-ndjson",
+        headers={"Content-Disposition": f'attachment; filename="mismatches-{safe}.jsonl"'},
+    )
 
 
 @router.get("/runs/{run_id}/results")
@@ -514,15 +708,29 @@ async def list_reports() -> list[ReportListItem]:
             migration_name=r.migration_name,
             generated_at=r.generated_at,
             profile=r.profile,
+            mode=report_mode(r),
             overall_status=r.overall_status,
             total=r.summary.total,
             passed=r.summary.passed,
             failed=r.summary.failed,
             warning=r.summary.warning,
             duration_ms=r.duration_ms,
+            cancelled=bool(r.coverage and r.coverage.cancelled),
         )
         for r in _report_service.list_reports()
     ]
+
+
+def _attachment(content: bytes | str, media_type: str, filename: str) -> Response:
+    return Response(
+        content=content, media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/report-schema.json", response_class=Response)
+async def get_report_schema() -> Response:
+    """The JSON Schema of the friendly ``report.json``."""
+    return Response(content=SCHEMA_PATH.read_bytes(), media_type="application/schema+json")
 
 
 @router.get("/reports/{migration_id}.html", response_class=Response)
@@ -533,12 +741,42 @@ async def get_report_html(migration_id: str) -> Response:
 
 @router.get("/reports/{migration_id}.csv", response_class=PlainTextResponse)
 async def get_report_csv(migration_id: str) -> Response:
+    """``summary.csv`` alone (UTF-8 with a BOM); the zip has both files."""
     report = _load_or_404(migration_id)
-    return Response(
-        content=_report_service.render_csv(report),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="migration-{migration_id}.csv"'},
-    )
+    return _attachment(_report_service.render_summary_csv(report), "text/csv; charset=utf-8",
+                       TEXT.file_summary_csv)
+
+
+@router.get("/reports/{migration_id}.csv.zip", response_class=Response)
+async def get_report_csv_zip(migration_id: str) -> Response:
+    """``summary.csv`` and ``problem-rows.csv`` in one zip."""
+    report = _load_or_404(migration_id)
+    return _attachment(_report_service.render_csv_zip(report), "application/zip",
+                       f"{_report_service.export_stem(report)}-csv.zip")
+
+
+@router.get("/reports/{migration_id}.xlsx", response_class=Response)
+async def get_report_xlsx(migration_id: str) -> Response:
+    report = _load_or_404(migration_id)
+    return _attachment(_report_service.render_xlsx(report), XLSX_MIME,
+                       f"{_report_service.export_stem(report)}.xlsx")
+
+
+# The technical route comes first: "x.technical.json" would also match "{migration_id}.json".
+@router.get("/reports/{migration_id}.technical.json", response_class=Response)
+async def get_report_technical_json(migration_id: str) -> Response:
+    """``report-technical.json``: the raw dump (the form that is stored and imported)."""
+    report = _load_or_404(migration_id)
+    return _attachment(_report_service.render_technical_json(report), "application/json",
+                       TEXT.file_technical_json)
+
+
+@router.get("/reports/{migration_id}.json", response_class=Response)
+async def get_report_json(migration_id: str) -> Response:
+    """``report.json``: the friendly report (see ``/api/report-schema.json``)."""
+    report = _load_or_404(migration_id)
+    return _attachment(_report_service.render_report_json(report), "application/json",
+                       TEXT.file_json)
 
 
 @router.get("/reports/{migration_id}", response_model=ValidationReport)

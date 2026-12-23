@@ -14,11 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 from app.core.config import (
     DatabaseConnectionConfig,
+    FullCompareConfig,
     MappingConfig,
     MigrationConfig,
     MigrationMeta,
     SelectedChecks,
     ValidationConfig,
+    check_full_data_mode,
     clean_schema_scope,
 )
 from app.core.enums import (
@@ -127,25 +129,50 @@ class MigrationRequest(BaseModel):
     mapping: MappingInput = Field(default_factory=MappingInput)
     profile: ValidationProfile = ValidationProfile.STANDARD
     selected_checks: SelectedChecks | None = None
+    # Separate run mode: the UI sends mode="full_data" with no profile and no selected checks.
+    mode: Literal["standard", "full_data"] = "standard"
+    # Add the row-by-row comparison as the last stage of a standard run.
+    include_row_comparison: bool = False
     discovery_mode: Literal["full", "refresh", "reuse"] = "full"
     source_inventory_id: str | None = None
     target_inventory_id: str | None = None
     mapping_version_id: str | None = None
     source_schemas: list[str] | None = None
     target_schemas: list[str] | None = None
+    # Full data validation settings (batch size, row cap, parallel workers...); omitted values
+    # keep their defaults. Only valid with mode="full_data" or include_row_comparison.
+    full_compare: FullCompareConfig | None = None
 
     @field_validator("source_schemas", "target_schemas")
     @classmethod
     def _clean_scope(cls, value: list[str] | None) -> list[str] | None:
         return clean_schema_scope(value)
 
+    @model_validator(mode="after")
+    def _full_data_is_exclusive(self) -> MigrationRequest:
+        check_full_data_mode(self.mode, self.profile, self.selected_checks)
+        if self.include_row_comparison and self.mode == "full_data":
+            raise ValueError(
+                "include_row_comparison applies to standard runs; "
+                "a full data run already compares every row"
+            )
+        if (self.full_compare is not None and self.mode != "full_data"
+                and not self.include_row_comparison):
+            raise ValueError("full_compare settings apply to full data validation only")
+        return self
+
     def to_migration_config(self) -> MigrationConfig:
+        validation = ValidationConfig(
+            mode=self.mode, profile=self.profile, selected_checks=self.selected_checks,
+            include_row_comparison=self.include_row_comparison)
+        if self.full_compare is not None:
+            validation.full_compare = self.full_compare
         return MigrationConfig(
             migration=MigrationMeta(name=self.name),
             source=self.source.to_config(),
             target=self.target.to_config(),
             mapping=self.mapping.to_config(),
-            validation=ValidationConfig(profile=self.profile, selected_checks=self.selected_checks),
+            validation=validation,
             discovery_mode=self.discovery_mode,
             source_inventory_id=self.source_inventory_id,
             target_inventory_id=self.target_inventory_id,
@@ -294,12 +321,16 @@ class ReportListItem(BaseModel):
     migration_name: str
     generated_at: datetime
     profile: ValidationProfile
+    # How the run compared the data: "full_data" for a row-by-row run, else "standard".
+    mode: Literal["standard", "full_data"] = "standard"
     overall_status: ValidationStatus
     total: int = 0
     passed: int = 0
     failed: int = 0
     warning: int = 0
     duration_ms: int | None = None
+    # The user cancelled the run: the report covers only what was compared before it stopped.
+    cancelled: bool = False
 
 
 class ErrorResponse(BaseModel):
@@ -307,6 +338,135 @@ class ErrorResponse(BaseModel):
 
     detail: str
     error_type: str | None = None
+
+
+class RunTableProgress(BaseModel):
+    """Live progress of one table of a full data validation (counts only, never values)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    state: Literal["pending", "running", "completed", "failed", "skipped", "cancelled"] = "running"
+    rows_done: int = 0
+    est_rows: int | None = None
+    rows_per_sec: float | None = None
+    eta_seconds: float | None = None
+    partitions_done: int = 0
+    partitions_total: int = 1
+    mismatches: int = 0
+
+
+class RunProgressResponse(BaseModel):
+    """``GET /api/runs/{id}/progress``: the latest per-table full data snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    state: str
+    # "live" (this process's snapshot), "events" (last progress events in the run log), "none".
+    source: Literal["live", "events", "none"]
+    stage: str = "full_data_compare"
+    tables: list[RunTableProgress] = Field(default_factory=list)
+
+
+class EstimateTable(BaseModel):
+    """Pre-run estimate of one table of a full data validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    est_rows: int | None = None
+    stats_last_analyzed: datetime | None = None
+    key_columns: list[str] = Field(default_factory=list)
+    partitionable: bool = False
+    workers: int = 1
+    partitions: int = 1
+    fallback_reason: str | None = None
+    comparable: bool = True
+    eta_s: float | None = None
+    eta_low_s: float | None = None
+    eta_high_s: float | None = None
+
+
+class EstimateTotals(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    eta_s: float
+    eta_low_s: float
+    eta_high_s: float
+    # Where the rate came from: "measured" (an earlier run), "calibration" or "default".
+    throughput_source: Literal["measured", "calibration", "default"]
+    rows_per_sec: float
+
+
+class EstimateWarning(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    table: str | None = None
+    # stale_statistics | unknown_statistics_age | no_statistics | no_key | not_comparable |
+    # columns_omitted | key_order_requires_sort | not_partitioned | unindexed_key |
+    # unindexed_key_blocked
+    code: str
+    message: str
+
+
+class EstimateCheck(BaseModel):
+    """Estimated time of one selected check (or of the structure checks together)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # structure | row_count | aggregate | checksum | referential_integrity | full_data_compare
+    check: str
+    label: str
+    covers: str
+    eta_s: float
+    eta_low_s: float
+    eta_high_s: float
+
+
+class EstimateResponse(BaseModel):
+    """Result of ``POST /api/validations/estimate``: every selected check, and the total.
+
+    ``tables`` and ``totals`` describe the row-by-row comparison and are empty / absent when the
+    run does not compare every row.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    tables: list[EstimateTable] = Field(default_factory=list)
+    totals: EstimateTotals | None = None
+    warnings: list[EstimateWarning] = Field(default_factory=list)
+    checks: list[EstimateCheck] = Field(default_factory=list)
+    total_eta_s: float = 0.0
+    total_eta_low_s: float = 0.0
+    total_eta_high_s: float = 0.0
+
+
+class KeyCheckTable(BaseModel):
+    """Whether the comparison key of one table is served by an index, on each side."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    key_columns: list[str]
+    indexed_source: bool
+    indexed_target: bool
+    est_rows: int | None = None
+    # ok: indexed on both sides. warning: a side has no usable index, the table is small enough
+    # to run. blocked: no index on a side and the table is big or its size unknown: not compared
+    # unless allowed.
+    level: Literal["ok", "warning", "blocked"]
+    reason: str | None = None
+    # Engine names (for example "Oracle") of the sides without a usable index.
+    unindexed_in: list[str] = Field(default_factory=list)
+
+
+class KeyCheckResponse(BaseModel):
+    """Result of ``POST /api/validations/key-check``: metadata only, no data is read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tables: list[KeyCheckTable]
 
 
 def query_dict(pairs: list[dict[str, Any]] | None) -> dict[str, str]:

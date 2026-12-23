@@ -15,3 +15,15 @@ test("UI progress hides custom query without removing other stages or modifying 
   assert.deepEqual(events, original);
   assert.deepEqual(model.visibleRunStages([]), []);
 });
+test("a run that ends as cancelled still has a report, and the header says so", () => {
+  assert.equal(model.runEnded("cancelled"), true);
+  assert.equal(model.runEnded("running"), false);
+  assert.equal(model.isCancelledReport({ coverage: { cancelled: true } }), true);
+  assert.equal(model.isCancelledReport({ coverage: {} }), false);
+  assert.equal(model.isCancelledReport(null), false);
+  const base = { running: false, done: true, success: false, cancelling: false, cancelled: true };
+  assert.equal(model.executionTitle(base), "Validation cancelled");
+  assert.equal(model.executionTitle({ ...base, cancelled: false }), "Execution failed");
+  assert.equal(model.executionTitle({ ...base, running: true, done: false }), "Validation in progress");
+  assert.equal(model.executionTitle({ ...base, running: true, done: false, cancelling: true }), "Cancelling validation…");
+});

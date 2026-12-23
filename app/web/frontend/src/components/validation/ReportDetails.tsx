@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronLeft, ChevronRight, Download, FileText, ScrollText, Search, X } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, ScrollText, Search, X } from "lucide-react";
 import type { ValidationReport, ValidationResult } from "../../api/types";
 import { api } from "../../api/client";
 import { buildReportModel, CATEGORY_LABEL, categoryOf, matchesStatus, type StatusFilter } from "./reportModel";
 import { ReportNavigation, CheckLinks, SourceTargetDiff, StatusPill } from "./parts";
 import { ReportCheckTable } from "./ReportCheckTable";
-import { reportValue } from "./reportValue";
+import { FullCompareView } from "./FullCompareView";
+import { reportValue, presenceText } from "./reportValue";
+import { CANCELLED_REPORT_NOTE, isCancelledReport } from "./runProgressModel";
 import "../../styles/report-details.css";
 
 type View = "overview" | "checks" | "scope";
@@ -27,15 +29,6 @@ function nextAction(result: ValidationResult) {
     case "WARNING": return "Review this warning against the migration acceptance criteria.";
     default: return "No corrective action indicated by this check.";
   }
-}
-
-function downloadJson(report: ValidationReport) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `migration-${report.migration_id}.json`;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ReportDetails({ report }: { report: ValidationReport }) {
@@ -95,14 +88,16 @@ export function ReportDetails({ report }: { report: ValidationReport }) {
           <div className="report-actions">
             {report.run_id && <a className="btn btn--secondary btn--sm" href={`#/logs?run=${encodeURIComponent(report.run_id)}`}><ScrollText size={15} />Run logs</a>}
             <a className="btn btn--secondary btn--sm" href={api.reportUrl(report.migration_id, "html")} target="_blank" rel="noreferrer"><FileText size={15} />View HTML</a>
-            <a className="btn btn--secondary btn--sm" href={api.reportUrl(report.migration_id, "csv")}><Download size={15} />CSV</a>
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => downloadJson(report)}><Download size={15} />JSON</button>
+            <a className="btn btn--secondary btn--sm" href={api.reportUrl(report.migration_id, "csv.zip")} title="summary.csv and problem-rows.csv in one zip"><Download size={15} />CSV</a>
+            <a className="btn btn--secondary btn--sm" href={api.reportUrl(report.migration_id, "xlsx")} title="Excel workbook: summary, problem rows, what was not checked, run info"><FileSpreadsheet size={15} />Excel</a>
+            <a className="btn btn--secondary btn--sm" href={api.reportUrl(report.migration_id, "json")} title="report.json: the plain-language report"><Download size={15} />JSON</a>
           </div>
         </div>
         <div className="report-metrics">
           {([{ value: counts.failed, label: "Failed checks", status: "FAILED", tone: "fail" }, { value: counts.warning, label: "Warnings", status: "WARNING", tone: "warning" }, { value: counts.skipped, label: "Skipped checks", status: "SKIPPED", tone: "muted" }, { value: counts.passed, label: "Passed checks", status: "PASSED", tone: "pass" }] as const).map(metric => <button type="button" className={`report-metric report-metric--${metric.tone}`} key={metric.label} onClick={() => showChecks("all", metric.status)}><strong>{metric.value}</strong><span>{metric.label}<ArrowRight size={13} /></span></button>)}
         </div>
         <div className="report-coverage-line"><strong>{evaluated} / {counts.total} emitted checks evaluated</strong><button type="button" className="report-link" onClick={() => showChecks("all", "ERROR")}>{counts.error} errors</button><button type="button" className="report-link" onClick={() => showChecks("all", "NOT_SUPPORTED")}>{counts.notSupported} unsupported</button><button type="button" className="report-link" onClick={() => { setView("scope"); tabRefs.current[2]?.focus(); }}>Run scope<ArrowRight size={14} /></button></div>
+        {isCancelledReport(report) && <p className="report-coverage-warning" role="status"><strong>Cancelled.</strong> {CANCELLED_REPORT_NOTE}</p>}
         {!!report.coverage?.not_reached_stages.length && <p className="report-coverage-warning">{report.coverage.not_reached_stages.length} selected stages were not reached.</p>}
         {report.coverage?.metadata_warning && <p className="report-coverage-warning">{report.coverage.metadata_warning}</p>}
         {!counts.total && <p className="report-coverage-warning">No emitted checks. Validation coverage cannot be established.</p>}
@@ -137,18 +132,21 @@ export function ReportDetails({ report }: { report: ValidationReport }) {
           <p className="report-scope-note">Skipped and unsupported checks are not passes. Emitted check coverage is not full migration readiness.</p>
         </>}
       </section>
-      <dialog ref={dialog} className="report-inspect" aria-labelledby={`${id}-inspect-title`} onCancel={event => { event.preventDefault(); closeInspection(); }} onClose={() => setInspection(null)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeInspection(); } }}>
+      <dialog ref={dialog} className={`report-inspect${active?.full_compare ? " report-inspect--wide" : ""}`} aria-labelledby={`${id}-inspect-title`} onCancel={event => { event.preventDefault(); closeInspection(); }} onClose={() => setInspection(null)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeInspection(); } }}>
         <header className="report-inspect__head"><h2 id={`${id}-inspect-title`}>Check details</h2><button type="button" className="report-icon" title="Close details" aria-label="Close details" onClick={closeInspection}><X size={18} /></button></header>
-        {active && inspection && <div className="report-inspect__body"><StatusPill status={active.status} /><h3 className="report-inspect__object">{active.source_object || active.target_object || active.check_id}</h3><p className="report-inspect__subtitle">{CATEGORY_LABEL[categoryOf(active)]} · {active.check_id} · {active.severity}</p>
+        {active && inspection && <div className="report-inspect__body">{active.full_compare ? <FullCompareView key={active.check_id} result={active} runId={report.run_id} /> : <><StatusPill status={active.status} /><h3 className="report-inspect__object">{active.object_parent || active.source_object || active.target_object || active.check_id}</h3><p className="report-inspect__subtitle">{CATEGORY_LABEL[categoryOf(active)]} · {active.check_id} · {active.severity}</p>
+          {active.object_kind && <div className="report-object-kind"><span className="report-kind-pill">{active.object_kind}</span>{active.object_name && <code>{active.object_name}</code>}</div>}
+          {active.object_detail && <p className="report-object-detail">{active.object_detail}</p>}
           <dl className="report-scope report-check-meta"><dt>Source object</dt><dd>{active.source_object || "Not recorded"}</dd><dt>Target object</dt><dd>{active.target_object || "Not recorded"}</dd></dl>
           <h3>Source and target</h3>
-          <div className="report-comparison"><div><span>Source</span><pre>{reportValue(active.source_value)}</pre></div><div><span>Target</span><pre>{reportValue(active.target_value)}</pre></div></div>
+          <div className="report-comparison"><div><span>Source</span><pre>{presenceText(active.source_value) ?? reportValue(active.source_value)}</pre></div><div><span>Target</span><pre>{presenceText(active.target_value) ?? reportValue(active.target_value)}</pre></div></div>
           <h3>Finding</h3><SourceTargetDiff result={{ ...active, source_value: undefined, target_value: undefined }} />
-          {!active.message && !active.error && !active.differences?.length && <p>No finding recorded.</p>}
-          <h3>{active.status === "SKIPPED" || active.status === "NOT_SUPPORTED" ? "Coverage follow-up" : "Recommended next action"}</h3><p>{nextAction(active)}</p>
+          {active.status !== "PASS" && !active.finding_summary && !active.message && !active.error && !active.differences?.length && <p>No finding recorded.</p>}
+          <h3>{active.status === "SKIPPED" || active.status === "NOT_SUPPORTED" ? "Coverage follow-up" : "Recommended next action"}</h3>
+          <p>{nextAction(active)}</p>
           <dl className="report-scope report-check-meta"><dt>Validation scope</dt><dd>{active.validation_scope || "Not recorded"}</dd><dt>Duration</dt><dd>{active.duration_ms == null ? "Not recorded" : `${active.duration_ms} ms`}</dd><dt>Duration scope</dt><dd>{active.duration_scope || "Not recorded"}</dd></dl>
           {active.coverage && <><h3>Check coverage</h3><pre className="report-check-coverage">{JSON.stringify(active.coverage, null, 2)}</pre></>}
-          <CheckLinks result={active} />
+          <CheckLinks result={active} /></>}
           <footer className="report-inspect__footer"><span>{inspection.index + 1} of {inspection.checks.length} checks in this view</span><div className="report-actions"><button type="button" className="report-icon" title="Previous check" aria-label="Previous check" disabled={inspection.index === 0} onClick={() => setInspection({ ...inspection, index: inspection.index - 1 })}><ChevronLeft size={16} /></button><button type="button" className="report-icon" title="Next check" aria-label="Next check" disabled={inspection.index === inspection.checks.length - 1} onClick={() => setInspection({ ...inspection, index: inspection.index + 1 })}><ChevronRight size={16} /></button><button type="button" className="btn btn--secondary btn--sm" onClick={closeInspection}>Close</button></div></footer>
         </div>}
       </dialog>

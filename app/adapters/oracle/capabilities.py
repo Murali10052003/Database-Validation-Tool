@@ -19,4 +19,5 @@ ORACLE_CAPABILITIES = DatabaseCapabilities(
     check_constraints=True,
     unique_constraints=True,
     generated_columns=True,
+    ordered_key_streaming=True,
 )

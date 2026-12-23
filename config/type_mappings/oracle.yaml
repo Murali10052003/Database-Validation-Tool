@@ -34,9 +34,14 @@ type_map:
   RAW: BINARY
   "LONG RAW": BLOB
   BLOB: BLOB
-  BFILE: BLOB
+  BFILE: UNKNOWN            # See unknown_reasons.
 
   ROWID: STRING
   UROWID: STRING
+  BOOLEAN: BOOLEAN          # Oracle 23ai.
   XMLTYPE: XML
   JSON: JSON
+
+# Why a type is deliberately left UNKNOWN; shown with the "not validated" finding.
+unknown_reasons:
+  BFILE: external file, content not stored in the database

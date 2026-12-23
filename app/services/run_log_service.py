@@ -14,7 +14,12 @@ from filelock import FileLock
 from app.core.config import Settings, get_settings
 
 _current: ContextVar[tuple[RunLogService, str] | None] = ContextVar("run_log", default=None)
-_FIELDS = {"check_id", "source_object", "target_object", "status", "duration_ms", "error_code"}
+_FIELDS = {
+    "check_id", "source_object", "target_object", "status", "duration_ms", "error_code",
+    # full_compare_progress: the table name and counts only, never row values
+    "table", "rows_done", "est_rows", "rows_per_sec", "eta_seconds", "partitions_done",
+    "partitions_total", "mismatches", "partition", "attempt", "workers",
+}
 
 
 class RunAlreadyExistsError(ValueError):
@@ -113,11 +118,11 @@ class RunLogService:
             if run is None:
                 raise FileNotFoundError(f"Run not recorded: {run_id}")
             level = "error" if state == "failed" or outcome == "FAIL" else (
-                "warning" if outcome == "WARNING" else "info"
+                "warning" if outcome == "WARNING" or state == "cancelled" else "info"
             )
             self._append(run_id, level, "run", state, {"status": outcome or state})
             run.update(finished_at=datetime.now(UTC).isoformat(), state=state, outcome=outcome,
-                       report_id=run_id if state == "completed" else None)
+                       report_id=run_id if state in {"completed", "cancelled"} else None)
             write_json_atomic(self._path(run_id, "meta.json"), run)
 
     def append(self, run_id: str, level: str, stage: str, event: str, **details) -> None:
@@ -163,6 +168,16 @@ class RunLogService:
                     items.append(entry)
                 total += 1
         return {"total": total, "items": items}
+
+    def latest_by_table(self, run_id: str, events: set[str]) -> dict[str, dict]:
+        """The newest entry of each table for the given event names (``details.table`` keys)."""
+        latest: dict[str, dict] = {}
+        with self._lock(run_id):
+            for entry in self._iter_events(run_id):
+                table = entry["details"].get("table")
+                if table and entry["event"] in events:
+                    latest[table] = entry
+        return latest
 
     def _purge_expired(self) -> None:
         days = self.settings.run_log_retention_days

@@ -103,8 +103,8 @@ def test_schema_mapping_is_applied() -> None:
     (10, LogicalType.INTEGER, ValidationStatus.FAIL),
     (10, LogicalType.BIGINT, ValidationStatus.PASS),
     (18, LogicalType.BIGINT, ValidationStatus.PASS),
-    (19, LogicalType.BIGINT, ValidationStatus.FAIL),
-    (None, LogicalType.BIGINT, ValidationStatus.FAIL),
+    (19, LogicalType.BIGINT, ValidationStatus.WARNING),
+    (None, LogicalType.BIGINT, ValidationStatus.WARNING),
 ])
 def test_oracle_numeric_mapping_requires_declared_range_to_fit(precision, target_type, expected) -> None:
     source = _col("VALUE", LogicalType.DECIMAL, native_type="NUMBER", precision=precision, scale=0)

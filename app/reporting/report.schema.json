@@ -1,0 +1,979 @@
+{
+  "$defs": {
+    "AreaView": {
+      "properties": {
+        "area": {
+          "title": "Area",
+          "type": "string"
+        },
+        "what_it_checks": {
+          "title": "What It Checks",
+          "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "matches": {
+          "default": 0,
+          "title": "Matches",
+          "type": "integer"
+        },
+        "differences": {
+          "default": 0,
+          "title": "Differences",
+          "type": "integer"
+        },
+        "match_with_notes": {
+          "default": 0,
+          "title": "Match With Notes",
+          "type": "integer"
+        },
+        "not_checked": {
+          "default": 0,
+          "title": "Not Checked",
+          "type": "integer"
+        },
+        "could_not_finish": {
+          "default": 0,
+          "title": "Could Not Finish",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "area",
+        "what_it_checks"
+      ],
+      "title": "AreaView",
+      "type": "object"
+    },
+    "BarSegment": {
+      "properties": {
+        "kind": {
+          "description": "match, different, missing, only_in_target, duplicate or not_compared",
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "percent": {
+          "description": "Share of all rows considered, 0-100",
+          "title": "Percent",
+          "type": "number"
+        },
+        "start": {
+          "description": "Where the segment starts on a 0-100 bar",
+          "title": "Start",
+          "type": "number"
+        },
+        "width": {
+          "description": "Drawn width on a 0-100 bar (never invisible when nonzero)",
+          "title": "Width",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "percent",
+        "start",
+        "width"
+      ],
+      "title": "BarSegment",
+      "type": "object"
+    },
+    "ColumnCount": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "rows": {
+          "title": "Rows",
+          "type": "integer"
+        },
+        "null_in_target": {
+          "default": 0,
+          "description": "Rows where the target is NULL",
+          "title": "Null In Target",
+          "type": "integer"
+        },
+        "null_in_source": {
+          "default": 0,
+          "description": "Rows where the source is NULL",
+          "title": "Null In Source",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "rows"
+      ],
+      "title": "ColumnCount",
+      "type": "object"
+    },
+    "ItemView": {
+      "description": "One thing that was checked: a table compared row by row, or one standard check.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "target_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Name"
+        },
+        "area": {
+          "title": "Area",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/StatusView"
+        },
+        "result": {
+          "description": "One plain sentence",
+          "title": "Result",
+          "type": "string"
+        },
+        "details": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Details",
+          "type": "array"
+        },
+        "found_in_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Found In Source"
+        },
+        "found_in_target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Found In Target"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "area",
+        "status",
+        "result"
+      ],
+      "title": "ItemView",
+      "type": "object"
+    },
+    "NotCheckedView": {
+      "properties": {
+        "item": {
+          "title": "Item",
+          "type": "string"
+        },
+        "area": {
+          "title": "Area",
+          "type": "string"
+        },
+        "what": {
+          "title": "What",
+          "type": "string"
+        },
+        "why": {
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "area",
+        "what",
+        "why"
+      ],
+      "title": "NotCheckedView",
+      "type": "object"
+    },
+    "OmittedColumnView": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "reason"
+      ],
+      "title": "OmittedColumnView",
+      "type": "object"
+    },
+    "ProblemRowView": {
+      "properties": {
+        "problem": {
+          "description": "changed, missing_in_target, extra_in_target or duplicate_key",
+          "title": "Problem",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "key": {
+          "description": "The key values as text, one per key column; NULL for null",
+          "items": {
+            "type": "string"
+          },
+          "title": "Key",
+          "type": "array"
+        },
+        "columns": {
+          "description": "Names of the columns that differ",
+          "items": {
+            "type": "string"
+          },
+          "title": "Columns",
+          "type": "array"
+        },
+        "null_changes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Of those columns, which became NULL on one side only: null_in_target (the source has a value) or null_in_source (the target has a value)",
+          "title": "Null Changes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "problem",
+        "label",
+        "key"
+      ],
+      "title": "ProblemRowView",
+      "type": "object"
+    },
+    "RunView": {
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "generated": {
+          "title": "Generated",
+          "type": "string"
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started"
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished"
+        },
+        "took": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Took"
+        },
+        "source_database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Database"
+        },
+        "target_database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Database"
+        },
+        "what_was_checked": {
+          "title": "What Was Checked",
+          "type": "string"
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warning"
+        }
+      },
+      "required": [
+        "name",
+        "generated",
+        "what_was_checked"
+      ],
+      "title": "RunView",
+      "type": "object"
+    },
+    "StatusView": {
+      "properties": {
+        "code": {
+          "description": "pass, fail, warning, skipped, not_supported or error",
+          "title": "Code",
+          "type": "string"
+        },
+        "label": {
+          "description": "Plain-language name of the status",
+          "title": "Label",
+          "type": "string"
+        },
+        "icon": {
+          "description": "check, cross, alert or dash",
+          "title": "Icon",
+          "type": "string"
+        },
+        "tone": {
+          "description": "ok, bad, warn or muted (colour class)",
+          "title": "Tone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "icon",
+        "tone"
+      ],
+      "title": "StatusView",
+      "type": "object"
+    },
+    "SummaryView": {
+      "properties": {
+        "total": {
+          "default": 0,
+          "title": "Total",
+          "type": "integer"
+        },
+        "matches": {
+          "default": 0,
+          "title": "Matches",
+          "type": "integer"
+        },
+        "differences": {
+          "default": 0,
+          "title": "Differences",
+          "type": "integer"
+        },
+        "match_with_notes": {
+          "default": 0,
+          "title": "Match With Notes",
+          "type": "integer"
+        },
+        "not_checked": {
+          "default": 0,
+          "title": "Not Checked",
+          "type": "integer"
+        },
+        "could_not_finish": {
+          "default": 0,
+          "title": "Could Not Finish",
+          "type": "integer"
+        }
+      },
+      "title": "SummaryView",
+      "type": "object"
+    },
+    "TableDetail": {
+      "description": "What a row-by-row comparison of one table found. Counts, keys and column names only.",
+      "properties": {
+        "key_columns": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Columns",
+          "type": "array"
+        },
+        "key_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Note"
+        },
+        "rows_in_source": {
+          "default": 0,
+          "title": "Rows In Source",
+          "type": "integer"
+        },
+        "rows_in_target": {
+          "default": 0,
+          "title": "Rows In Target",
+          "type": "integer"
+        },
+        "rows_verified": {
+          "default": 0,
+          "description": "Source rows that were actually compared",
+          "title": "Rows Verified",
+          "type": "integer"
+        },
+        "rows_matching": {
+          "default": 0,
+          "title": "Rows Matching",
+          "type": "integer"
+        },
+        "different_values": {
+          "default": 0,
+          "title": "Different Values",
+          "type": "integer"
+        },
+        "missing_in_target": {
+          "default": 0,
+          "title": "Missing In Target",
+          "type": "integer"
+        },
+        "only_in_target": {
+          "default": 0,
+          "title": "Only In Target",
+          "type": "integer"
+        },
+        "duplicate_keys": {
+          "default": 0,
+          "title": "Duplicate Keys",
+          "type": "integer"
+        },
+        "percent_matching": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Percent Matching"
+        },
+        "bar": {
+          "items": {
+            "$ref": "#/$defs/BarSegment"
+          },
+          "title": "Bar",
+          "type": "array"
+        },
+        "sentence": {
+          "title": "Sentence",
+          "type": "string"
+        },
+        "rows_with_problems": {
+          "items": {
+            "$ref": "#/$defs/ProblemRowView"
+          },
+          "title": "Rows With Problems",
+          "type": "array"
+        },
+        "problems_total": {
+          "default": 0,
+          "title": "Problems Total",
+          "type": "integer"
+        },
+        "list_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "List Note"
+        },
+        "differing_columns": {
+          "items": {
+            "$ref": "#/$defs/ColumnCount"
+          },
+          "title": "Differing Columns",
+          "type": "array"
+        },
+        "differing_columns_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Differing Columns Note"
+        },
+        "omitted_columns": {
+          "items": {
+            "$ref": "#/$defs/OmittedColumnView"
+          },
+          "title": "Omitted Columns",
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "stopped_early": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the comparison did not cover every row, when it did not",
+          "title": "Stopped Early"
+        },
+        "next_steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Next Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sentence"
+      ],
+      "title": "TableDetail",
+      "type": "object"
+    },
+    "TechnicalCheck": {
+      "properties": {
+        "item": {
+          "title": "Item",
+          "type": "string"
+        },
+        "check_id": {
+          "title": "Check Id",
+          "type": "string"
+        },
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "severity": {
+          "title": "Severity",
+          "type": "string"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "duration_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Scope"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope"
+        },
+        "encoding_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encoding Version"
+        },
+        "normalisation_rules": {
+          "additionalProperties": true,
+          "title": "Normalisation Rules",
+          "type": "object"
+        },
+        "key_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Kind"
+        },
+        "workers": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workers"
+        },
+        "partitions": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partitions"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback Reason"
+        },
+        "rows_per_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows Per Sec"
+        },
+        "resumed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resumed"
+        },
+        "snapshot_consistent": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshot Consistent"
+        },
+        "mismatch_files": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mismatch Files"
+        },
+        "failure_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Failure Code"
+        }
+      },
+      "required": [
+        "item",
+        "check_id",
+        "category",
+        "severity"
+      ],
+      "title": "TechnicalCheck",
+      "type": "object"
+    },
+    "TechnicalView": {
+      "description": "The only place check ids, settings, encoding and timings appear.",
+      "properties": {
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
+        },
+        "migration_id": {
+          "title": "Migration Id",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string"
+        },
+        "discovery_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discovery Mode"
+        },
+        "stages_reached": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stages Reached",
+          "type": "array"
+        },
+        "stages_not_reached": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stages Not Reached",
+          "type": "array"
+        },
+        "stages_not_selected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stages Not Selected",
+          "type": "array"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "title": "Settings",
+          "type": "object"
+        },
+        "source_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Version"
+        },
+        "target_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Version"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/TechnicalCheck"
+          },
+          "title": "Checks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "migration_id",
+        "profile",
+        "mode"
+      ],
+      "title": "TechnicalView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The friendly report: the content of ``report.json`` and of every other export.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "headline": {
+      "title": "Headline",
+      "type": "string"
+    },
+    "overall": {
+      "$ref": "#/$defs/StatusView"
+    },
+    "summary": {
+      "$ref": "#/$defs/SummaryView"
+    },
+    "run": {
+      "$ref": "#/$defs/RunView"
+    },
+    "areas": {
+      "items": {
+        "$ref": "#/$defs/AreaView"
+      },
+      "title": "Areas",
+      "type": "array"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ItemView"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "not_checked": {
+      "items": {
+        "$ref": "#/$defs/NotCheckedView"
+      },
+      "title": "Not Checked",
+      "type": "array"
+    },
+    "technical": {
+      "$ref": "#/$defs/TechnicalView"
+    }
+  },
+  "required": [
+    "title",
+    "headline",
+    "overall",
+    "summary",
+    "run",
+    "technical"
+  ],
+  "title": "ReportView",
+  "type": "object"
+}

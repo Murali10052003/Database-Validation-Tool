@@ -1,9 +1,8 @@
 """Single-scan table profiles.
 
-One statement per table returns the row count, the non-NULL count of each requested
-column and MIN/MAX/SUM/COUNT of each requested numeric column, instead of one full scan
-for each of them. Adapters supply identifier quoting, the count function, and an
-optional non-NULL count expression for database-specific datatype restrictions.
+One statement per table returns the row count and MIN/MAX/SUM/COUNT of each requested
+numeric column, instead of one full scan for each of them. Adapters supply identifier
+quoting and the count function.
 """
 
 from __future__ import annotations
@@ -26,12 +25,11 @@ class ProfileRequest:
     """What to measure for one table (column names are the real names on that side)."""
 
     count: bool = False
-    null_columns: tuple[str, ...] = ()
     aggregate_columns: tuple[str, ...] = ()
 
     @property
     def empty(self) -> bool:
-        return not (self.count or self.null_columns or self.aggregate_columns)
+        return not (self.count or self.aggregate_columns)
 
 
 @dataclass(frozen=True)
@@ -46,7 +44,6 @@ class KeyRange:
 @dataclass
 class TableProfile:
     row_count: int | None = None
-    null_counts: dict[str, int] = field(default_factory=dict)
     aggregates: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -62,16 +59,10 @@ def build_profile_statements(
     quote: Callable[[str], str],
     count_function: str = "COUNT",
     key_range: KeyRange | None = None,
-    *,
-    nonnull_count: Callable[[str], str] | None = None,
 ) -> list[ProfileStatement]:
     """Build the statement(s) for ``request``; wide requests are split to stay under limits."""
-    with_rows = request.count or bool(request.null_columns)
+    with_rows = request.count
     units: list[list[tuple[str, str, str]]] = []
-    for column in request.null_columns:
-        quoted = quote(column)
-        expression = nonnull_count(quoted) if nonnull_count else f"{count_function}({quoted})"
-        units.append([("nonnull", column, expression)])
     for column in request.aggregate_columns:
         q = quote(column)
         units.append([
@@ -128,8 +119,6 @@ def parse_profile(
                 total = int(value) if value is not None else 0
                 if profile.row_count is None:
                     profile.row_count = total
-            elif kind == "nonnull":
-                profile.null_counts[column or ""] = total - (int(value) if value is not None else 0)
             else:
                 aggregates.setdefault(column or "", {"min": None, "max": None,
                                                      "sum": None, "count": 0})[kind] = (
@@ -146,12 +135,9 @@ async def run_profile(
     quote: Callable[[str], str],
     count_function: str = "COUNT",
     key_range: KeyRange | None = None,
-    *,
-    nonnull_count: Callable[[str], str] | None = None,
 ) -> TableProfile:
     statements = build_profile_statements(
         request, qualified_table, quote, count_function, key_range,
-        nonnull_count=nonnull_count,
     )
     rows: list[tuple | None] = []
     for statement in statements:
@@ -174,7 +160,6 @@ async def run_key_range(
 def empty_profile(request: ProfileRequest) -> TableProfile:
     return TableProfile(
         row_count=0 if request.count else None,
-        null_counts={c: 0 for c in request.null_columns},
         aggregates={c: {"min": None, "max": None, "sum": None, "count": 0}
                     for c in request.aggregate_columns},
     )
@@ -198,8 +183,6 @@ def merge_profiles(parts: list[TableProfile]) -> TableProfile:
     merged = TableProfile()
     counts = [p.row_count for p in parts if p.row_count is not None]
     merged.row_count = sum(counts) if counts else None
-    for column in {c for p in parts for c in p.null_counts}:
-        merged.null_counts[column] = sum(p.null_counts.get(column, 0) for p in parts)
     for column in {c for p in parts for c in p.aggregates}:
         items = [p.aggregates[column] for p in parts if column in p.aggregates]
         mins = [i["min"] for i in items if i["min"] is not None]

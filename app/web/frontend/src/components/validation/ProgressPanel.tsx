@@ -11,7 +11,6 @@ const STAGES: Record<ValidationProfileName, string[]> = {
     "Constraints",
     "Indexes",
     "Rules",
-    "Null counts",
   ],
   full: [
     "Connectivity",

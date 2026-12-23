@@ -11,6 +11,7 @@ import type { ValidationResult } from "../../api/types";
 import type { CategoryGroup, ObjectGroup, StatusFilter } from "./reportModel";
 import { checkLabel, filterChecks, groupStatus, healthPct } from "./reportModel";
 import { CheckLinks, HealthBar, SourceTargetDiff, StatusPill } from "./parts";
+import { summaryLine } from "./fullCompareModel";
 import { ChevronIcon } from "../ui/icons";
 
 interface Props {
@@ -132,6 +133,7 @@ function CheckRow({ result }: { result: ValidationResult }) {
       ) : result.message ? (
         <p className="vr-check__msg">{result.message}</p>
       ) : null}
+      {result.full_compare && <p className="vr-check__msg"><strong>{summaryLine(result.full_compare)}</strong></p>}
       <CheckLinks result={result} />
     </li>
   );

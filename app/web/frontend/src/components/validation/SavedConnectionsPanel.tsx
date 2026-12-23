@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Info, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, Info, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import type { ConnectionInput } from "../../api/types";
 import { SOURCE_DB_TYPES, TARGET_DB_TYPES } from "../../data/dbTypes";
 import { connectionStorageError, importLegacyConnections, legacyConnections, refreshConnections, deleteConnection, saveConnection, useSavedConnections, type SavedConnection } from "../../data/savedConnections";
 import { useToast } from "../../state/ToastContext";
-import { CheckIcon, DatabaseIcon } from "../ui/icons";
+import { DatabaseIcon } from "../ui/icons";
 import { ConnectionForm } from "./ConnectionForm";
 import { connectionEngineNames, matchesConnection, visibleConnections } from "./savedConnectionModel";
 import "../../styles/connections.css";
@@ -13,39 +13,26 @@ type Modal = { kind: "add" } | { kind: "details" | "rename" | "edit" | "delete";
 interface Props {
   source: Partial<ConnectionInput>;
   target: Partial<ConnectionInput>;
+  // Called for every Source/Target click, including on the selected one, so the page can toggle.
   onSource: (connection: SavedConnection) => void;
   onTarget: (connection: SavedConnection) => void;
   onDelete: (connection: SavedConnection) => void;
-  compact?: boolean;
-  revealToken?: number;
 }
 const ignoreChange = () => {};
+export const canBeTarget = (connection: SavedConnection) => TARGET_DB_TYPES.some(def => def.value === connection.type);
 
-export function SavedConnectionsPanel({ source, target, onSource, onTarget, onDelete, compact = false, revealToken = 0 }: Props) {
+// Saved connections as a searchable table with Source / Target buttons, plus the add, edit,
+// rename, details and delete dialogs. Used by Run validation (Step 1) and the Connections page.
+export function SavedConnectionsPanel({ source, target, onSource, onTarget, onDelete }: Props) {
   const saved = useSavedConnections();
   const { push } = useToast();
   const [query, setQuery] = useState("");
   const [engine, setEngine] = useState("all");
-  const [expanded, setExpanded] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(!compact);
-  const [page, setPage] = useState(0);
   const [modal, setModal] = useState<Modal | null>(null);
   const [label, setLabel] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const visible = visibleConnections(saved, source, target, query, engine, compact || expanded);
-  const pageCount = Math.max(1, Math.ceil(visible.total / 4));
-  const currentPage = Math.min(page, pageCount - 1);
-  const items = compact ? visible.items.slice(currentPage * 4, currentPage * 4 + 4) : visible.items;
-
-  useEffect(() => {
-    if (revealToken) {
-      setLibraryOpen(true);
-      setQuery("");
-      setEngine("all");
-      setPage(0);
-    }
-  }, [revealToken]);
+  const visible = visibleConnections(saved, query, engine);
 
   useEffect(() => {
     if (modal && !dialog.current?.open) dialog.current?.showModal();
@@ -56,51 +43,49 @@ export function SavedConnectionsPanel({ source, target, onSource, onTarget, onDe
     setModal(null);
     setQuery("");
     setEngine("all");
-    setExpanded(false);
-    setLibraryOpen(true);
-    setPage(0);
   }
 
   return (
-    <section className={`connections${compact ? " connections--compact" : ""}`} aria-labelledby="saved-heading">
-      <div className="connections__head">
-        <div className="connections__title">{compact && <button className="connections-icon" type="button" aria-label="Toggle saved connections" aria-expanded={libraryOpen} aria-controls="saved-library-content" onClick={() => setLibraryOpen(value => !value)}>{libraryOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>}<h2 id="saved-heading">Saved connections</h2><span className="connections__count">{saved.length}</span></div>
-        <button ref={addButton} className="btn btn--primary btn--sm" type="button" onClick={() => { setLabel(""); setModal({ kind: "add" }); }}><Plus size={16} />Add connection</button>
-      </div>
-      <div id="saved-library-content" hidden={!libraryOpen}>
+    <section className="connections connections--table" aria-label="Saved connections">
       {connectionStorageError() && <p role="alert">{connectionStorageError()} <button className="btn btn--secondary btn--sm" type="button" onClick={() => void refreshConnections()}>Retry</button></p>}
       {!!legacyConnections().length && <button className="btn btn--secondary btn--sm" type="button" onClick={async () => { try { await importLegacyConnections(); push("Browser profiles imported; browser copies retained", "success"); } catch (reason) { push(String(reason), "error"); } }}>Import browser connections</button>}
       <div className="connections__filters">
-        <label className="connections__search"><Search size={16} /><input className="input" type="search" aria-label="Search saved connections" placeholder="Search connections..." value={query} onChange={event => { setQuery(event.target.value); setExpanded(false); setPage(0); }} /></label>
-        <select className="input select" aria-label="Filter database engine" value={engine} onChange={event => { setEngine(event.target.value); setExpanded(false); setPage(0); }}><option value="all">All engines</option>{SOURCE_DB_TYPES.map(def => <option key={def.value} value={def.value}>{connectionEngineNames[def.value]}</option>)}</select>
+        <label className="connections__search"><Search size={16} /><input className="input" type="search" aria-label="Search saved connections" placeholder="Search name, host, database or user" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <select className="input select" aria-label="Filter database engine" value={engine} onChange={event => setEngine(event.target.value)}><option value="all">All engines</option>{SOURCE_DB_TYPES.map(def => <option key={def.value} value={def.value}>{connectionEngineNames[def.value]}</option>)}</select>
+        <span className="connections__result" role="status">Showing {visible.length} of {saved.length}</span>
+        <button ref={addButton} className="btn btn--primary btn--sm" type="button" onClick={() => { setLabel(""); setModal({ kind: "add" }); }}><Plus size={16} />Add connection</button>
       </div>
-      <div className="connections__grid" id="saved-connection-cards">
-        {items.map(connection => {
-          const isSource = matchesConnection(connection, source);
-          const isTarget = matchesConnection(connection, target);
-          const supportsTarget = TARGET_DB_TYPES.some(def => def.value === connection.type);
-          const name = connectionEngineNames[connection.type];
-          return <article key={connection.id} className={`connection-profile${isSource ? " is-source" : ""}${isTarget ? " is-target" : ""}`}>
-            <div className="connection-profile__head">
-              <span className={`conn-card__icon conn-card__icon--${connection.platform}`}><DatabaseIcon size={22} /></span>
-              <div className="connection-profile__title"><h3>{connection.label}</h3><p>{name} · {connection.ssl ? "TLS" : "No TLS"}</p></div>
-              <button type="button" className="connections-icon" title="Edit connection" aria-label={`Edit ${connection.label}`} onClick={() => { setLabel(connection.label); setModal({ kind: "edit", connection }); }}><Pencil size={16} /></button>
-              <button type="button" className="connections-icon" title="Connection details" aria-label={`Details for ${name} at ${connection.host}`} onClick={() => setModal({ kind: "details", connection })}><Info size={17} /></button>
-              <button type="button" className="connections-icon" title="Delete connection" aria-label={`Delete ${name} at ${connection.host}`} onClick={() => setModal({ kind: "delete", connection })}><Trash2 size={16} /></button>
-            </div>
-            <dl>{[["Host", connection.host], [connection.type === "oracle" ? "Service" : "Database", connection.database || connection.service || "Not specified"], ["Account", connection.username]].map(([title, value]) => <div key={title}><dt>{title}</dt><dd title={value}>{value}</dd></div>)}</dl>
-            <p className="connection-profile__state">{isSource || isTarget ? <><CheckIcon size={14} />Selected as {isSource && isTarget ? "source and target" : isSource ? "source" : "target"}</> : "Saved connection"}</p>
-            <div className="connection-profile__actions">
-              <button className={`btn btn--secondary btn--sm${isSource ? " chosen-source" : ""}`} type="button" aria-pressed={isSource} onClick={() => { onSource(connection); setPage(0); }}>Use as source</button>
-              <button className={`btn btn--secondary btn--sm${isTarget ? " chosen-target" : ""}`} type="button" aria-pressed={isTarget} disabled={!supportsTarget} title={supportsTarget ? undefined : "Target supports Azure engines only"} onClick={() => { onTarget(connection); setPage(0); }}>Use as target</button>
-            </div>
-          </article>;
-        })}
+      <div className="connections__table-wrap">
+        <table className="connections__table">
+          <thead><tr><th>Connection</th><th className="connections__wide">Host &amp; database</th><th className="connections__wide">Sign-in</th><th className="connections__use">Use as</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {visible.map(connection => {
+              const isSource = matchesConnection(connection, source);
+              const isTarget = matchesConnection(connection, target);
+              const supportsTarget = canBeTarget(connection);
+              const name = connectionEngineNames[connection.type];
+              return <tr key={connection.id} className={isSource ? "is-source" : isTarget ? "is-target" : undefined}>
+                <td><div className="connections__name"><span className={`conn-card__icon conn-card__icon--${connection.platform}`}><DatabaseIcon size={18} /></span><div><strong>{connection.label}</strong><span>{name}</span></div></div></td>
+                <td className="connections__wide"><span className="connections__mono">{connection.host}{connection.port ? `:${connection.port}` : ""}</span><span className="connections__sub">{connection.type === "oracle" ? "Service" : "Database"} {connection.database || connection.service || "not specified"}</span></td>
+                <td className="connections__wide">{connection.username}<span className="connections__sub">{connection.auth_method === "entra" ? "Microsoft Entra ID" : "Username & password"}{connection.ssl ? " · TLS" : ""}</span></td>
+                <td className="connections__use"><div className="role-buttons" role="group" aria-label={`Use ${connection.label} as`}>
+                  <button type="button" className="role-btn role-btn--source" aria-pressed={isSource} onClick={() => onSource(connection)}>{isSource ? <Check size={14} /> : <ArrowDownLeft size={14} />}Source</button>
+                  <button type="button" className="role-btn role-btn--target" aria-pressed={isTarget} aria-disabled={!supportsTarget || undefined}
+                    title={supportsTarget ? undefined : `${name} can only be used as a source`}
+                    onClick={() => supportsTarget ? onTarget(connection) : push(`${connection.label} is ${name}, which can only be a source. Targets must be Azure PostgreSQL or Azure MySQL.`, "warning")}>
+                    {isTarget ? <Check size={14} /> : <ArrowUpRight size={14} />}Target</button>
+                </div></td>
+                <td className="connections__actions">
+                  <button type="button" className="connections-icon" title="Edit connection" aria-label={`Edit ${connection.label}`} onClick={() => { setLabel(connection.label); setModal({ kind: "edit", connection }); }}><Pencil size={16} /></button>
+                  <button type="button" className="connections-icon" title="Connection details" aria-label={`Details for ${connection.label}`} onClick={() => setModal({ kind: "details", connection })}><Info size={17} /></button>
+                  <button type="button" className="connections-icon" title="Delete connection" aria-label={`Delete ${connection.label}`} onClick={() => setModal({ kind: "delete", connection })}><Trash2 size={16} /></button>
+                </td>
+              </tr>;
+            })}
+          </tbody>
+        </table>
+        {!visible.length && <p className="connections__empty">{saved.length ? "No connections match your search." : "No saved connections yet. Add one to get started."}</p>}
       </div>
-      {!visible.total && <p className="connections__empty">{saved.length ? "No matching connections." : "No saved connections."}</p>}
-      <div className="connections__footer"><span role="status">Showing {items.length} of {visible.total}{query || engine !== "all" ? " matching" : ""} connections</span>{compact ? <div className="connections__title"><button className="connections-icon" type="button" title="Previous page" aria-label="Previous connections page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><span>Page {currentPage + 1} of {pageCount}</span><button className="connections-icon" type="button" title="Next page" aria-label="Next connections page" disabled={currentPage + 1 === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div> : visible.total > 3 && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={expanded} aria-controls="saved-connection-cards" onClick={() => setExpanded(value => !value)}>{expanded ? "Show fewer" : `Show all (${visible.total})`}{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</button>}</div>
-      </div>
-
       <dialog ref={dialog} className="connections-dialog" aria-labelledby="connection-dialog-title" onCancel={() => setModal(null)} onClose={() => setModal(null)}>
         <header className="connections__head"><h2 id="connection-dialog-title">{modal?.kind === "add" ? "Add connection" : modal?.kind === "edit" ? "Edit connection" : modal?.kind === "delete" ? "Delete connection?" : modal?.kind === "rename" ? "Rename connection" : "Connection details"}</h2><button type="button" className="connections-icon" title="Close dialog" aria-label="Close dialog" onClick={() => setModal(null)}><X size={18} /></button></header>
         {modal?.kind === "edit" && <>

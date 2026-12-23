@@ -1,0 +1,929 @@
+{
+  "schema_version": "1.0",
+  "title": "Migration validation report",
+  "headline": "5 of 12 items have differences and 1 could not be finished.",
+  "overall": {
+    "code": "fail",
+    "label": "Differences found",
+    "icon": "cross",
+    "tone": "bad"
+  },
+  "summary": {
+    "total": 12,
+    "matches": 3,
+    "differences": 5,
+    "match_with_notes": 1,
+    "not_checked": 2,
+    "could_not_finish": 1
+  },
+  "run": {
+    "name": "Quarterly migration",
+    "generated": "2026-12-08 10:30 UTC",
+    "started": "2026-12-08 10:30 UTC",
+    "finished": "2026-12-08 10:40 UTC",
+    "took": "10 min 33 s",
+    "source_database": "Oracle 23.26.3.0.0",
+    "target_database": "Azure PostgreSQL 18.6",
+    "what_was_checked": "Every row of every table that has a key, compared row by row; only: HR.A, HR.B",
+    "warning": null
+  },
+  "areas": [
+    {
+      "area": "Connection",
+      "what_it_checks": "Both databases can be reached.",
+      "total": 1,
+      "matches": 1,
+      "differences": 0,
+      "match_with_notes": 0,
+      "not_checked": 0,
+      "could_not_finish": 0
+    },
+    {
+      "area": "Schemas",
+      "what_it_checks": "The schemas exist on both sides.",
+      "total": 1,
+      "matches": 1,
+      "differences": 0,
+      "match_with_notes": 0,
+      "not_checked": 0,
+      "could_not_finish": 0
+    },
+    {
+      "area": "Row counts",
+      "what_it_checks": "Both sides hold the same number of rows.",
+      "total": 1,
+      "matches": 0,
+      "differences": 1,
+      "match_with_notes": 0,
+      "not_checked": 0,
+      "could_not_finish": 0
+    },
+    {
+      "area": "Empty values",
+      "what_it_checks": "Columns hold the same number of empty values.",
+      "total": 1,
+      "matches": 0,
+      "differences": 0,
+      "match_with_notes": 0,
+      "not_checked": 0,
+      "could_not_finish": 1
+    },
+    {
+      "area": "Data fingerprints",
+      "what_it_checks": "A fingerprint of the data is the same on both sides.",
+      "total": 1,
+      "matches": 0,
+      "differences": 0,
+      "match_with_notes": 0,
+      "not_checked": 1,
+      "could_not_finish": 0
+    },
+    {
+      "area": "Custom checks",
+      "what_it_checks": "Checks written for this migration.",
+      "total": 1,
+      "matches": 0,
+      "differences": 1,
+      "match_with_notes": 0,
+      "not_checked": 0,
+      "could_not_finish": 0
+    },
+    {
+      "area": "Row-level data comparison",
+      "what_it_checks": "Every row is compared with its counterpart, matched by key.",
+      "total": 6,
+      "matches": 1,
+      "differences": 3,
+      "match_with_notes": 1,
+      "not_checked": 1,
+      "could_not_finish": 0
+    }
+  ],
+  "items": [
+    {
+      "name": "HR.EMP.BONUS",
+      "target_name": null,
+      "area": "Empty values",
+      "status": {
+        "code": "error",
+        "label": "Could not finish",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "The check could not finish. QueryError: SQLSTATE 42P01",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "HR.EMP",
+      "target_name": null,
+      "area": "Row counts",
+      "status": {
+        "code": "fail",
+        "label": "Differences found",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "Row count mismatch: 100 vs 90",
+      "details": [],
+      "found_in_source": "100",
+      "found_in_target": "90",
+      "table": null
+    },
+    {
+      "name": "q1",
+      "target_name": null,
+      "area": "Custom checks",
+      "status": {
+        "code": "fail",
+        "label": "Differences found",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "The two results differ. The values are not shown in reports.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "HR.BIG",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "fail",
+        "label": "Differences found",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "10 different of 10.0M rows. Stopped early: Part 2 of 2 failed to compare.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": {
+        "key_columns": [
+          "ID"
+        ],
+        "key_note": "Each row is identified by the table's primary key: ID",
+        "rows_in_source": 10000000,
+        "rows_in_target": 6000000,
+        "rows_verified": 6000000,
+        "rows_matching": 5999990,
+        "different_values": 10,
+        "missing_in_target": 0,
+        "only_in_target": 0,
+        "duplicate_keys": 0,
+        "percent_matching": 60.0,
+        "bar": [
+          {
+            "kind": "match",
+            "label": "Match",
+            "percent": 60.0,
+            "start": 0.0,
+            "width": 59.11
+          },
+          {
+            "kind": "different",
+            "label": "Different values",
+            "percent": 0.0,
+            "start": 59.11,
+            "width": 1.48
+          },
+          {
+            "kind": "not_compared",
+            "label": "Not compared",
+            "percent": 40.0,
+            "start": 60.59,
+            "width": 39.41
+          }
+        ],
+        "sentence": "10 problems found in the rows that were checked.",
+        "rows_with_problems": [
+          {
+            "problem": "changed",
+            "label": "Different values",
+            "key": [
+              "5"
+            ],
+            "columns": [
+              "NAME"
+            ]
+          }
+        ],
+        "problems_total": 10,
+        "list_note": "The list shows the first 1 of 10 problems.",
+        "differing_columns": [],
+        "differing_columns_note": null,
+        "omitted_columns": [],
+        "notes": [],
+        "stopped_early": "Part 2 of 2 failed to compare.",
+        "next_steps": [
+          "Part of the table failed to compare. Run it again, or resume the run to redo only the failed parts.",
+          "Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+        ]
+      }
+    },
+    {
+      "name": "HR.CANCELLED",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "fail",
+        "label": "Differences found",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "Stopped early: The run was cancelled before every row was compared.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": {
+        "key_columns": [
+          "ID"
+        ],
+        "key_note": "Each row is identified by the table's primary key: ID",
+        "rows_in_source": 1000,
+        "rows_in_target": 1000,
+        "rows_verified": 300,
+        "rows_matching": 300,
+        "different_values": 0,
+        "missing_in_target": 0,
+        "only_in_target": 0,
+        "duplicate_keys": 0,
+        "percent_matching": 30.0,
+        "bar": [
+          {
+            "kind": "match",
+            "label": "Match",
+            "percent": 30.0,
+            "start": 0.0,
+            "width": 30.0
+          },
+          {
+            "kind": "not_compared",
+            "label": "Not compared",
+            "percent": 70.0,
+            "start": 30.0,
+            "width": 70.0
+          }
+        ],
+        "sentence": "No problems found in the rows that were checked.",
+        "rows_with_problems": [],
+        "problems_total": 0,
+        "list_note": null,
+        "differing_columns": [],
+        "differing_columns_note": null,
+        "omitted_columns": [],
+        "notes": [],
+        "stopped_early": "The run was cancelled before every row was compared.",
+        "next_steps": [
+          "The run was cancelled. Run it again, or resume it, to compare the rest."
+        ]
+      }
+    },
+    {
+      "name": "HR.ORDERS",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "fail",
+        "label": "Differences found",
+        "icon": "cross",
+        "tone": "bad"
+      },
+      "result": "1,204 different · 3 missing in target · 1 only in target of 48.2M rows",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": {
+        "key_columns": [
+          "ORDER_ID"
+        ],
+        "key_note": "Each row is identified by the table's primary key: ORDER_ID",
+        "rows_in_source": 48200000,
+        "rows_in_target": 48200001,
+        "rows_verified": 1000,
+        "rows_matching": 48198793,
+        "different_values": 1204,
+        "missing_in_target": 3,
+        "only_in_target": 1,
+        "duplicate_keys": 0,
+        "percent_matching": 99.99,
+        "bar": [
+          {
+            "kind": "match",
+            "label": "Match",
+            "percent": 100.0,
+            "start": 0.0,
+            "width": 95.69
+          },
+          {
+            "kind": "different",
+            "label": "Different values",
+            "percent": 0.0,
+            "start": 95.69,
+            "width": 1.44
+          },
+          {
+            "kind": "missing",
+            "label": "Missing in target",
+            "percent": 0.0,
+            "start": 97.13,
+            "width": 1.44
+          },
+          {
+            "kind": "only_in_target",
+            "label": "Only in target",
+            "percent": 0.0,
+            "start": 98.57,
+            "width": 1.44
+          }
+        ],
+        "sentence": "1,208 problems found in 48,200,000 rows.",
+        "rows_with_problems": [
+          {
+            "problem": "changed",
+            "label": "Different values",
+            "key": [
+              "11"
+            ],
+            "columns": [
+              "STATUS"
+            ]
+          },
+          {
+            "problem": "changed",
+            "label": "Different values",
+            "key": [
+              "12"
+            ],
+            "columns": [
+              "AMOUNT",
+              "STATUS"
+            ]
+          },
+          {
+            "problem": "missing_in_target",
+            "label": "Missing in target",
+            "key": [
+              "21"
+            ],
+            "columns": []
+          },
+          {
+            "problem": "extra_in_target",
+            "label": "Only in target",
+            "key": [
+              "<b>&\"x\""
+            ],
+            "columns": []
+          },
+          {
+            "problem": "duplicate_key",
+            "label": "Duplicate key",
+            "key": [
+              "テスト-1"
+            ],
+            "columns": []
+          }
+        ],
+        "problems_total": 1208,
+        "list_note": "The list shows the first 5 of 1,208 problems.",
+        "differing_columns": [
+          {
+            "name": "STATUS",
+            "rows": 1000
+          },
+          {
+            "name": "AMOUNT",
+            "rows": 204
+          }
+        ],
+        "differing_columns_note": "Counted over the first 1,000 different rows that were looked into.",
+        "omitted_columns": [],
+        "notes": [
+          "The list of differing columns covers fewer changed rows than usual"
+        ],
+        "stopped_early": null,
+        "next_steps": [
+          "Some rows exist in only one database. Check the data load, the filters and the deletes that ran on either side.",
+          "Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases."
+        ]
+      }
+    },
+    {
+      "name": "HR.DOCS",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "warning",
+        "label": "Matches, with notes",
+        "icon": "alert",
+        "tone": "warn"
+      },
+      "result": "All 1,000 rows match. 2 columns were not compared.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": {
+        "key_columns": [
+          "DOC_ID"
+        ],
+        "key_note": "Each row is identified by the table's unique key: DOC_ID",
+        "rows_in_source": 1000,
+        "rows_in_target": 1000,
+        "rows_verified": 1000,
+        "rows_matching": 1000,
+        "different_values": 0,
+        "missing_in_target": 0,
+        "only_in_target": 0,
+        "duplicate_keys": 0,
+        "percent_matching": 100.0,
+        "bar": [
+          {
+            "kind": "match",
+            "label": "Match",
+            "percent": 100.0,
+            "start": 0.0,
+            "width": 100.0
+          }
+        ],
+        "sentence": "All 1,000 rows match.",
+        "rows_with_problems": [],
+        "problems_total": 0,
+        "list_note": null,
+        "differing_columns": [],
+        "differing_columns_note": null,
+        "omitted_columns": [
+          {
+            "name": "DOC",
+            "reason": "LOB column excluded (CLOB)"
+          },
+          {
+            "name": "TSTZ",
+            "reason": "unsupported datatype (INTERVAL)"
+          }
+        ],
+        "notes": [
+          "Text key sorted via national charset; no index-ordered scan"
+        ],
+        "stopped_early": null,
+        "next_steps": [
+          "Read the notes: the rows match, with some caveats."
+        ]
+      }
+    },
+    {
+      "name": "HR.NO_KEY",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "not_supported",
+        "label": "Cannot be checked",
+        "icon": "dash",
+        "tone": "muted"
+      },
+      "result": "No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "HR.T",
+      "target_name": null,
+      "area": "Data fingerprints",
+      "status": {
+        "code": "skipped",
+        "label": "Not checked",
+        "icon": "dash",
+        "tone": "muted"
+      },
+      "result": "Cap exceeded",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "Source database",
+      "target_name": null,
+      "area": "Connection",
+      "status": {
+        "code": "pass",
+        "label": "Matches",
+        "icon": "check",
+        "tone": "ok"
+      },
+      "result": "Connection successful.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "HR",
+      "target_name": null,
+      "area": "Schemas",
+      "status": {
+        "code": "pass",
+        "label": "Matches",
+        "icon": "check",
+        "tone": "ok"
+      },
+      "result": "Matches.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": null
+    },
+    {
+      "name": "HR.CUSTOMERS",
+      "target_name": null,
+      "area": "Row-level data comparison",
+      "status": {
+        "code": "pass",
+        "label": "Matches",
+        "icon": "check",
+        "tone": "ok"
+      },
+      "result": "All 1,000 rows match.",
+      "details": [],
+      "found_in_source": null,
+      "found_in_target": null,
+      "table": {
+        "key_columns": [
+          "ID"
+        ],
+        "key_note": "Each row is identified by the table's primary key: ID",
+        "rows_in_source": 1000,
+        "rows_in_target": 1000,
+        "rows_verified": 1000,
+        "rows_matching": 1000,
+        "different_values": 0,
+        "missing_in_target": 0,
+        "only_in_target": 0,
+        "duplicate_keys": 0,
+        "percent_matching": 100.0,
+        "bar": [
+          {
+            "kind": "match",
+            "label": "Match",
+            "percent": 100.0,
+            "start": 0.0,
+            "width": 100.0
+          }
+        ],
+        "sentence": "All 1,000 rows match.",
+        "rows_with_problems": [],
+        "problems_total": 0,
+        "list_note": null,
+        "differing_columns": [],
+        "differing_columns_note": null,
+        "omitted_columns": [],
+        "notes": [],
+        "stopped_early": null,
+        "next_steps": []
+      }
+    }
+  ],
+  "not_checked": [
+    {
+      "item": "HR.EMP.BONUS",
+      "area": "Empty values",
+      "what": "Everything in this item",
+      "why": "The check could not finish. QueryError: SQLSTATE 42P01"
+    },
+    {
+      "item": "HR.BIG",
+      "area": "Row-level data comparison",
+      "what": "Part of the rows",
+      "why": "Part 2 of 2 failed to compare. 6,000,000 rows were verified."
+    },
+    {
+      "item": "HR.CANCELLED",
+      "area": "Row-level data comparison",
+      "what": "Part of the rows",
+      "why": "The run was cancelled before every row was compared. 300 rows were verified."
+    },
+    {
+      "item": "HR.DOCS",
+      "area": "Row-level data comparison",
+      "what": "Column DOC",
+      "why": "LOB column excluded (CLOB)"
+    },
+    {
+      "item": "HR.DOCS",
+      "area": "Row-level data comparison",
+      "what": "Column TSTZ",
+      "why": "unsupported datatype (INTERVAL)"
+    },
+    {
+      "item": "HR.NO_KEY",
+      "area": "Row-level data comparison",
+      "what": "Everything in this item",
+      "why": "No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check"
+    },
+    {
+      "item": "HR.T",
+      "area": "Data fingerprints",
+      "what": "Everything in this item",
+      "why": "Cap exceeded"
+    },
+    {
+      "item": "Row-level data comparison",
+      "area": "Run",
+      "what": "Whole step",
+      "why": "The run stopped before this step."
+    },
+    {
+      "item": "Row counts",
+      "area": "Run",
+      "what": "Whole step",
+      "why": "Not selected for this run."
+    }
+  ],
+  "technical": {
+    "run_id": "0123456789ab",
+    "migration_id": "mmmmmmmmmmmm",
+    "profile": "STANDARD",
+    "mode": "full_data",
+    "discovery_mode": "full",
+    "stages_reached": [
+      "connectivity"
+    ],
+    "stages_not_reached": [
+      "full_data_compare"
+    ],
+    "stages_not_selected": [
+      "row_count"
+    ],
+    "settings": {
+      "checksum_limit": 100,
+      "sample_limit": null,
+      "snapshot_consistent": false,
+      "schema_options": {}
+    },
+    "source_version": "23.26.3.0.0",
+    "target_version": "PostgreSQL 18.6 on x86_64-pc-linux-gnu",
+    "checks": [
+      {
+        "item": "HR.EMP.BONUS",
+        "check_id": "null_count:HR.EMP.BONUS",
+        "category": "NULL_COUNT",
+        "severity": "MEDIUM",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "HR.EMP",
+        "check_id": "row_count:HR.EMP",
+        "category": "ROW_COUNT",
+        "severity": "HIGH",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "q1",
+        "check_id": "custom_query:q1",
+        "category": "CUSTOM_QUERY",
+        "severity": "MEDIUM",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "HR.BIG",
+        "check_id": "full_data_compare:HR.BIG",
+        "category": "FULL_DATA",
+        "severity": "HIGH",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": "FDV-ENC v3",
+        "normalisation_rules": {
+          "empty_string_is_null": true,
+          "unicode_nfc": false
+        },
+        "key_kind": "primary_key",
+        "workers": 1,
+        "partitions": 2,
+        "fallback_reason": null,
+        "rows_per_sec": 833.3,
+        "resumed": false,
+        "snapshot_consistent": false,
+        "mismatch_files": 0,
+        "failure_code": "partition_failed"
+      },
+      {
+        "item": "HR.CANCELLED",
+        "check_id": "full_data_compare:HR.CANCELLED",
+        "category": "FULL_DATA",
+        "severity": "HIGH",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": "FDV-ENC v3",
+        "normalisation_rules": {
+          "empty_string_is_null": true,
+          "unicode_nfc": false
+        },
+        "key_kind": "primary_key",
+        "workers": 1,
+        "partitions": 1,
+        "fallback_reason": null,
+        "rows_per_sec": 833.3,
+        "resumed": false,
+        "snapshot_consistent": false,
+        "mismatch_files": 0,
+        "failure_code": "cancelled"
+      },
+      {
+        "item": "HR.ORDERS",
+        "check_id": "full_data_compare:HR.ORDERS",
+        "category": "FULL_DATA",
+        "severity": "HIGH",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": "FDV-ENC v3",
+        "normalisation_rules": {
+          "empty_string_is_null": true,
+          "unicode_nfc": false
+        },
+        "key_kind": "primary_key",
+        "workers": 1,
+        "partitions": 1,
+        "fallback_reason": null,
+        "rows_per_sec": 833.3,
+        "resumed": false,
+        "snapshot_consistent": false,
+        "mismatch_files": 0,
+        "failure_code": null
+      },
+      {
+        "item": "HR.DOCS",
+        "check_id": "full_data_compare:HR.DOCS",
+        "category": "FULL_DATA",
+        "severity": "MEDIUM",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": "FDV-ENC v3",
+        "normalisation_rules": {
+          "empty_string_is_null": true,
+          "unicode_nfc": false
+        },
+        "key_kind": "unique",
+        "workers": 1,
+        "partitions": 1,
+        "fallback_reason": null,
+        "rows_per_sec": 833.3,
+        "resumed": false,
+        "snapshot_consistent": false,
+        "mismatch_files": 0,
+        "failure_code": null
+      },
+      {
+        "item": "HR.NO_KEY",
+        "check_id": "full_data_compare:HR.NO_KEY",
+        "category": "FULL_DATA",
+        "severity": "MEDIUM",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "HR.T",
+        "check_id": "checksum:HR.T",
+        "category": "CHECKSUM",
+        "severity": "MEDIUM",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "Source database",
+        "check_id": "connectivity:source",
+        "category": "CONNECTIVITY",
+        "severity": "INFO",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "HR",
+        "check_id": "schema:HR",
+        "category": "SCHEMA",
+        "severity": "INFO",
+        "duration_ms": null,
+        "duration_scope": null,
+        "scope": null,
+        "encoding_version": null,
+        "normalisation_rules": {},
+        "key_kind": null,
+        "workers": null,
+        "partitions": null,
+        "fallback_reason": null,
+        "rows_per_sec": null,
+        "resumed": null,
+        "snapshot_consistent": null,
+        "mismatch_files": null,
+        "failure_code": null
+      },
+      {
+        "item": "HR.CUSTOMERS",
+        "check_id": "full_data_compare:HR.CUSTOMERS",
+        "category": "FULL_DATA",
+        "severity": "MEDIUM",
+        "duration_ms": 1200,
+        "duration_scope": "validator",
+        "scope": "Every row compared by key with SHA-256",
+        "encoding_version": "FDV-ENC v3",
+        "normalisation_rules": {
+          "empty_string_is_null": true,
+          "unicode_nfc": false
+        },
+        "key_kind": "primary_key",
+        "workers": 1,
+        "partitions": 1,
+        "fallback_reason": null,
+        "rows_per_sec": 833.3,
+        "resumed": false,
+        "snapshot_consistent": false,
+        "mismatch_files": 0,
+        "failure_code": null
+      }
+    ]
+  }
+}

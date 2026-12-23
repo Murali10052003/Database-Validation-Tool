@@ -14,15 +14,10 @@ export function matchesConnection(saved: SavedConnection, current: Partial<Conne
     saved.auth_method === current.auth_method && saved.ssl === current.ssl;
 }
 
-export function visibleConnections(
-  saved: SavedConnection[], source: Partial<ConnectionInput>, target: Partial<ConnectionInput>,
-  query: string, engine: string, expanded: boolean,
-) {
+// The list keeps its saved order: selecting a connection must not move its row.
+export function visibleConnections(saved: SavedConnection[], query: string, engine: string): SavedConnection[] {
   const search = query.trim().toLowerCase();
-  const priority = (connection: SavedConnection) => matchesConnection(connection, source) ? 0 : matchesConnection(connection, target) ? 1 : 2;
-  const matches = saved.filter(connection => (engine === "all" || engine === connection.type) &&
+  return saved.filter(connection => (engine === "all" || engine === connection.type) &&
     [connectionEngineNames[connection.type], connection.label, connection.host, connection.database, connection.service, connection.username]
-      .some(value => value?.toLowerCase().includes(search)))
-    .sort((first, second) => priority(first) - priority(second));
-  return { total: matches.length, items: expanded ? matches : matches.slice(0, 3) };
+      .some(value => value?.toLowerCase().includes(search)));
 }

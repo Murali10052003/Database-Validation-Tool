@@ -1,4 +1,4 @@
-"""Which mapped columns the NULL-count and aggregate checks cover.
+"""Which mapped columns the aggregate check covers.
 
 Shared by the validators and the profiler so the single scan always measures exactly
 what the checks later compare.
@@ -12,34 +12,6 @@ from app.models.constraint import ConstraintType
 from app.models.table import TableModel
 from app.validators._target_lookup import TargetLookup
 from app.validators.base import ValidationContext
-
-
-def null_count_columns(
-    ctx: ValidationContext,
-    schema: str,
-    table: TableModel,
-    lookup: TargetLookup,
-    tgt_model: TableModel,
-) -> list[tuple[str, str, bool]]:
-    """``(source_column, target_column, provably_zero)`` for every compared column.
-
-    A column that is NOT NULL on both sides cannot contain NULLs, so its count is known
-    to be 0 on both sides without scanning the table.
-    """
-    target_columns = {column.name: column for column in tgt_model.columns}
-    columns: list[tuple[str, str, bool]] = []
-    for col in table.columns:
-        if ctx.mapping.is_excluded_column(schema, table.name, col.name):
-            continue
-        tgt_name = lookup.column(schema, table.name, col.name, tgt_model)
-        if tgt_name is None:
-            continue
-        target = target_columns.get(tgt_name)
-        columns.append((
-            col.name, tgt_name,
-            not col.nullable and target is not None and not target.nullable,
-        ))
-    return columns
 
 
 def aggregate_columns(

@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migration validation report · Quarterly migration</title>
+<style>
+:root { --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --muted:#64748b; --ink:#0f172a; --line:#e2e8f0; --soft:#f8fafc; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--soft); color:var(--ink); font:14px/1.5 system-ui,"Segoe UI",Arial,"Noto Sans JP","Yu Gothic",sans-serif; }
+main { max-width:1240px; margin:0 auto; padding:32px 24px 64px; }
+h1 { margin:0 0 4px; font-size:26px; }
+h2 { margin:36px 0 8px; font-size:18px; }
+h3 { margin:24px 0 4px; font-size:15px; }
+p { margin:4px 0 8px; }
+.sub { color:var(--muted); margin:0 0 16px; }
+.verdict { display:flex; gap:14px; align-items:center; padding:16px 18px; border-radius:12px; border:1px solid var(--line); background:#fff; border-left-width:6px; }
+.verdict strong { display:block; font-size:18px; }
+.verdict.tone-ok { border-left-color:var(--ok); } .verdict.tone-bad { border-left-color:var(--bad); }
+.verdict.tone-warn { border-left-color:var(--warn); } .verdict.tone-muted { border-left-color:var(--muted); }
+.verdict .icon { width:34px; height:34px; }
+.cards { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+.card { flex:1; min-width:130px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+.card b { display:block; font-size:24px; }
+.card span { color:var(--muted); font-size:12px; }
+.meta { display:grid; grid-template-columns:max-content 1fr; gap:2px 16px; margin:8px 0 0; color:#334155; }
+.meta dt { color:var(--muted); } .meta dd { margin:0; overflow-wrap:anywhere; }
+table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); font-size:13px; }
+th, td { padding:8px 10px; text-align:left; vertical-align:top; border-top:1px solid var(--line); overflow-wrap:break-word; }
+td.name { min-width:9em; overflow-wrap:anywhere; }
+td.result { min-width:16em; }
+.scroll { overflow-x:auto; }
+thead th { background:#f1f5f9; border-top:0; font-weight:600; }
+td.num { text-align:right; white-space:nowrap; } th.num { text-align:right; }
+td small, .muted { color:var(--muted); }
+.status { display:inline-flex; gap:6px; align-items:center; font-weight:600; white-space:nowrap; }
+.tone-ok { color:var(--ok); } .tone-bad { color:var(--bad); } .tone-warn { color:var(--warn); } .tone-muted { color:var(--muted); }
+.icon { flex:none; } .icon-check { fill:var(--ok); } .icon-cross { fill:var(--bad); }
+.icon-alert { fill:var(--warn); } .icon-dash { fill:var(--muted); }
+.bar { display:block; width:110px; height:10px; border-radius:3px; background:#e2e8f0; }
+.seg-match { fill:#22c55e; } .seg-different { fill:#dc2626; } .seg-missing { fill:#f59e0b; }
+.seg-only_in_target { fill:#7c3aed; } .seg-duplicate { fill:#64748b; } .seg-not_compared { fill:#cbd5e1; }
+.legend { display:flex; flex-wrap:wrap; gap:14px; margin:8px 0; font-size:12px; color:var(--muted); }
+.legend i { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:5px; vertical-align:-2px; }
+.i-match { background:#22c55e; } .i-different { background:#dc2626; } .i-missing { background:#f59e0b; }
+.i-only_in_target { background:#7c3aed; } .i-duplicate { background:#64748b; } .i-not_compared { background:#cbd5e1; }
+.table-block { margin-top:20px; padding:14px 16px; background:#fff; border:1px solid var(--line); border-radius:10px; }
+.table-block h3 { margin-top:0; }
+ul { margin:4px 0 8px; padding-left:20px; }
+.note { margin:6px 0; padding:8px 12px; border-radius:8px; background:#fff7ed; color:#7c2d12; }
+details { margin-top:36px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 16px; }
+summary { cursor:pointer; font-weight:600; font-size:16px; }
+details table { margin:8px 0 16px; font-size:12px; }
+.print-hint { color:var(--muted); font-size:12px; margin-top:32px; }
+@media (max-width:720px) { main { padding:16px 12px 40px; } .bar { width:90px; } }
+@media print {
+  body { background:#fff; } main { max-width:none; padding:0; }
+  .table-block, .card, .verdict { break-inside:avoid; }
+  h2 { break-after:avoid; } .print-hint { display:none; }
+  table, .table-block, details { border-color:#cbd5e1; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Migration validation report</h1>
+  <p class="sub">Quarterly migration</p>
+  <div class="verdict tone-bad" role="status">
+    <svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+    <div><strong>Differences found</strong><span>5 of 12 items have differences and 1 could not be finished.</span></div>
+  </div>
+  <div class="cards">
+    <div class="card"><b class="tone-ok">3</b><span>Match</span></div>
+    <div class="card"><b class="tone-bad">5</b><span>Differences found</span></div>
+    <div class="card"><b class="tone-warn">1</b><span>Match, with notes</span></div>
+    <div class="card"><b class="tone-muted">2</b><span>Not checked</span></div>
+    <div class="card"><b class="tone-bad">1</b><span>Could not finish</span></div>
+  </div>
+  <dl class="meta">
+    <dt>What was checked</dt><dd>Every row of every table that has a key, compared row by row; only: HR.A, HR.B</dd>
+<dt>Source database</dt><dd>Oracle 23.26.3.0.0</dd><dt>Target database</dt><dd>Azure PostgreSQL 18.6</dd><dt>Started</dt><dd>2026-12-08 10:30 UTC</dd><dt>Finished</dt><dd>2026-12-08 10:40 UTC</dd><dt>Took</dt><dd>10 min 33 s</dd>    <dt>Generated</dt><dd>2026-12-08 10:30 UTC</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>Tables compared row by row</h2>
+  <div class="legend"><span><i class="i-match"></i>Match</span><span><i class="i-different"></i>Different values</span><span><i class="i-missing"></i>Missing in target</span><span><i class="i-only_in_target"></i>Only in target</span><span><i class="i-duplicate"></i>Duplicate keys</span><span><i class="i-not_compared"></i>Not compared</span></div>
+  <div class="scroll">
+  <table>
+    <thead><tr>
+      <th>Status</th><th>Table</th><th class="num">Rows in source</th>
+      <th>Rows that match</th><th class="num">Different values</th>
+      <th class="num">Missing in target</th><th class="num">Only in target</th><th>Result</th>
+    </tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></td>
+        <td class="name"><strong>HR.BIG</strong></td>
+        <td class="num">10,000,000</td>
+        <td><svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="Match 60.0%, Different values 0.0%, Not compared 40.0%"><rect class="seg-match" x="0.0" y="0" width="59.11" height="5"><title>Match: 60.0%</title></rect><rect class="seg-different" x="59.11" y="0" width="1.48" height="5"><title>Different values: 0.0%</title></rect><rect class="seg-not_compared" x="60.59" y="0" width="39.41" height="5"><title>Not compared: 40.0%</title></rect></svg><small>60.0%</small></td>
+        <td class="num">10</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="result">10 different of 10.0M rows. Stopped early: Part 2 of 2 failed to compare.</td>
+      </tr>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></td>
+        <td class="name"><strong>HR.CANCELLED</strong></td>
+        <td class="num">1,000</td>
+        <td><svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="Match 30.0%, Not compared 70.0%"><rect class="seg-match" x="0.0" y="0" width="30.0" height="5"><title>Match: 30.0%</title></rect><rect class="seg-not_compared" x="30.0" y="0" width="70.0" height="5"><title>Not compared: 70.0%</title></rect></svg><small>30.0%</small></td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="result">Stopped early: The run was cancelled before every row was compared.</td>
+      </tr>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></td>
+        <td class="name"><strong>HR.ORDERS</strong></td>
+        <td class="num">48,200,000</td>
+        <td><svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="Match 100.0%, Different values 0.0%, Missing in target 0.0%, Only in target 0.0%"><rect class="seg-match" x="0.0" y="0" width="95.69" height="5"><title>Match: 100.0%</title></rect><rect class="seg-different" x="95.69" y="0" width="1.44" height="5"><title>Different values: 0.0%</title></rect><rect class="seg-missing" x="97.13" y="0" width="1.44" height="5"><title>Missing in target: 0.0%</title></rect><rect class="seg-only_in_target" x="98.57" y="0" width="1.44" height="5"><title>Only in target: 0.0%</title></rect></svg><small>99.99%</small></td>
+        <td class="num">1,204</td>
+        <td class="num">3</td>
+        <td class="num">1</td>
+        <td class="result">1,204 different · 3 missing in target · 1 only in target of 48.2M rows</td>
+      </tr>
+      <tr>
+        <td><span class="status tone-warn"><svg class="icon icon-alert" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><path d="M10 1.5l9 16H1z"/><path d="M10 7.5v5M10 14.2v.1" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Matches, with notes</span></span></td>
+        <td class="name"><strong>HR.DOCS</strong></td>
+        <td class="num">1,000</td>
+        <td><svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="Match 100.0%"><rect class="seg-match" x="0.0" y="0" width="100.0" height="5"><title>Match: 100.0%</title></rect></svg><small>100.0%</small></td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="result">All 1,000 rows match. 2 columns were not compared.</td>
+      </tr>
+      <tr>
+        <td><span class="status tone-ok"><svg class="icon icon-check" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M5.5 10.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Matches</span></span></td>
+        <td class="name"><strong>HR.CUSTOMERS</strong></td>
+        <td class="num">1,000</td>
+        <td><svg class="bar" viewBox="0 0 100 5" preserveAspectRatio="none" role="img" aria-label="Match 100.0%"><rect class="seg-match" x="0.0" y="0" width="100.0" height="5"><title>Match: 100.0%</title></rect></svg><small>100.0%</small></td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="result">All 1,000 rows match.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>What was checked</h2>
+  <table>
+    <thead><tr>
+      <th>Area</th><th>What it checks</th><th class="num">Checked</th>
+      <th class="num">Match</th><th class="num">Differences found</th>
+      <th class="num">Match, with notes</th><th class="num">Not checked</th>
+      <th class="num">Could not finish</th>
+    </tr></thead>
+    <tbody>
+      <tr><td><strong>Connection</strong></td><td>Both databases can be reached.</td>
+        <td class="num">1</td><td class="num">1</td>
+        <td class="num">0</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td></tr>
+      <tr><td><strong>Schemas</strong></td><td>The schemas exist on both sides.</td>
+        <td class="num">1</td><td class="num">1</td>
+        <td class="num">0</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td></tr>
+      <tr><td><strong>Row counts</strong></td><td>Both sides hold the same number of rows.</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td></tr>
+      <tr><td><strong>Empty values</strong></td><td>Columns hold the same number of empty values.</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">1</td></tr>
+      <tr><td><strong>Data fingerprints</strong></td><td>A fingerprint of the data is the same on both sides.</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td>
+        <td class="num">1</td><td class="num">0</td></tr>
+      <tr><td><strong>Custom checks</strong></td><td>Checks written for this migration.</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">1</td><td class="num">0</td>
+        <td class="num">0</td><td class="num">0</td></tr>
+      <tr><td><strong>Row-level data comparison</strong></td><td>Every row is compared with its counterpart, matched by key.</td>
+        <td class="num">6</td><td class="num">1</td>
+        <td class="num">3</td><td class="num">1</td>
+        <td class="num">1</td><td class="num">0</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Needs attention</h2>
+  <table>
+    <thead><tr><th>Status</th><th>Area</th><th>Item</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Could not finish</span></span></td><td>Empty values</td>
+        <td class="name"><strong>HR.EMP.BONUS</strong></td>
+        <td>The check could not finish. QueryError: SQLSTATE 42P01
+        </td>
+      </tr>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></td><td>Row counts</td>
+        <td class="name"><strong>HR.EMP</strong></td>
+        <td>Row count mismatch: 100 vs 90
+          <br><small>In the source: 100 · In the target: 90</small>
+        </td>
+      </tr>
+      <tr>
+        <td><span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></td><td>Custom checks</td>
+        <td class="name"><strong>q1</strong></td>
+        <td>The two results differ. The values are not shown in reports.
+        </td>
+      </tr>
+      <tr>
+        <td><span class="status tone-muted"><svg class="icon icon-dash" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6 10h8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Cannot be checked</span></span></td><td>Row-level data comparison</td>
+        <td class="name"><strong>HR.NO_KEY</strong></td>
+        <td>No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check
+        </td>
+      </tr>
+      <tr>
+        <td><span class="status tone-muted"><svg class="icon icon-dash" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6 10h8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Not checked</span></span></td><td>Data fingerprints</td>
+        <td class="name"><strong>HR.T</strong></td>
+        <td>Cap exceeded
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Rows with problems</h2>
+  <div class="table-block">
+    <h3>HR.BIG <span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></h3>
+    <p>10 problems found in the rows that were checked.</p>
+<p class="note">Part 2 of 2 failed to compare.</p><p class="muted">Each row is identified by the table&#39;s primary key: ID</p>      <table>
+        <thead><tr>
+          <th>Problem</th>
+<th>ID</th>          <th>Columns that differ</th>
+        </tr></thead>
+        <tbody>
+          <tr><td>Different values</td>
+<td>5</td>            <td>NAME</td></tr>
+        </tbody>
+      </table>
+<p class="muted">The list shows the first 1 of 10 problems.</p><p><strong>What to do</strong></p><ul><li>Part of the table failed to compare. Run it again, or resume the run to redo only the failed parts.</li><li>Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases.</li></ul>  </div>
+  <div class="table-block">
+    <h3>HR.CANCELLED <span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></h3>
+    <p>No problems found in the rows that were checked.</p>
+<p class="note">The run was cancelled before every row was compared.</p><p class="muted">Each row is identified by the table&#39;s primary key: ID</p><p><strong>What to do</strong></p><ul><li>The run was cancelled. Run it again, or resume it, to compare the rest.</li></ul>  </div>
+  <div class="table-block">
+    <h3>HR.ORDERS <span class="status tone-bad"><svg class="icon icon-cross" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="9"/><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Differences found</span></span></h3>
+    <p>1,208 problems found in 48,200,000 rows.</p>
+<p class="muted">Each row is identified by the table&#39;s primary key: ORDER_ID</p>      <p><strong>Columns that differ</strong></p>
+      <ul><li>STATUS: 1,000</li><li>AMOUNT: 204</li></ul>
+<p class="muted">Counted over the first 1,000 different rows that were looked into.</p>      <table>
+        <thead><tr>
+          <th>Problem</th>
+<th>ORDER_ID</th>          <th>Columns that differ</th>
+        </tr></thead>
+        <tbody>
+          <tr><td>Different values</td>
+<td>11</td>            <td>STATUS</td></tr>
+          <tr><td>Different values</td>
+<td>12</td>            <td>AMOUNT, STATUS</td></tr>
+          <tr><td>Missing in target</td>
+<td>21</td>            <td></td></tr>
+          <tr><td>Only in target</td>
+<td>&lt;b&gt;&amp;&#34;x&#34;</td>            <td></td></tr>
+          <tr><td>Duplicate key</td>
+<td>テスト-1</td>            <td></td></tr>
+        </tbody>
+      </table>
+<p class="muted">The list shows the first 5 of 1,208 problems.</p><p><strong>Notes</strong></p><ul><li>The list of differing columns covers fewer changed rows than usual</li></ul><p><strong>What to do</strong></p><ul><li>Some rows exist in only one database. Check the data load, the filters and the deletes that ran on either side.</li><li>Some rows hold different values. Check the data types and conversions of the listed columns, then look at a few of the listed keys in both databases.</li></ul>  </div>
+  <div class="table-block">
+    <h3>HR.DOCS <span class="status tone-warn"><svg class="icon icon-alert" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><path d="M10 1.5l9 16H1z"/><path d="M10 7.5v5M10 14.2v.1" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>Matches, with notes</span></span></h3>
+    <p>All 1,000 rows match.</p>
+<p class="muted">Each row is identified by the table&#39;s unique key: DOC_ID</p>      <p><strong>Columns not compared</strong></p>
+      <ul><li>DOC: LOB column excluded (CLOB)</li><li>TSTZ: unsupported datatype (INTERVAL)</li></ul>
+<p><strong>Notes</strong></p><ul><li>Text key sorted via national charset; no index-ordered scan</li></ul><p><strong>What to do</strong></p><ul><li>Read the notes: the rows match, with some caveats.</li></ul>  </div>
+</section>
+
+<section>
+  <h2>What was not checked and why</h2>
+  <table>
+    <thead><tr><th>Item</th><th>What</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><strong>HR.EMP.BONUS</strong><br><small>Empty values</small></td><td>Everything in this item</td><td>The check could not finish. QueryError: SQLSTATE 42P01</td></tr>
+      <tr><td><strong>HR.BIG</strong><br><small>Row-level data comparison</small></td><td>Part of the rows</td><td>Part 2 of 2 failed to compare. 6,000,000 rows were verified.</td></tr>
+      <tr><td><strong>HR.CANCELLED</strong><br><small>Row-level data comparison</small></td><td>Part of the rows</td><td>The run was cancelled before every row was compared. 300 rows were verified.</td></tr>
+      <tr><td><strong>HR.DOCS</strong><br><small>Row-level data comparison</small></td><td>Column DOC</td><td>LOB column excluded (CLOB)</td></tr>
+      <tr><td><strong>HR.DOCS</strong><br><small>Row-level data comparison</small></td><td>Column TSTZ</td><td>unsupported datatype (INTERVAL)</td></tr>
+      <tr><td><strong>HR.NO_KEY</strong><br><small>Row-level data comparison</small></td><td>Everything in this item</td><td>No primary key or unique constraint on NOT NULL columns; add a primary key or a unique key, or use the checksum check</td></tr>
+      <tr><td><strong>HR.T</strong><br><small>Data fingerprints</small></td><td>Everything in this item</td><td>Cap exceeded</td></tr>
+      <tr><td><strong>Row-level data comparison</strong><br><small>Run</small></td><td>Whole step</td><td>The run stopped before this step.</td></tr>
+      <tr><td><strong>Row counts</strong><br><small>Run</small></td><td>Whole step</td><td>Not selected for this run.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<details>
+  <summary>Technical details</summary>
+  <p class="muted">Identifiers, settings and timings for people who need to reproduce or debug the run.</p>
+  <table>
+    <thead><tr><th>Setting</th><th>Value</th></tr></thead>
+    <tbody><tr><th scope="row">Run id</th><td>0123456789ab</td></tr><tr><th scope="row">Report id</th><td>mmmmmmmmmmmm</td></tr><tr><th scope="row">Profile</th><td>STANDARD</td></tr><tr><th scope="row">Mode</th><td>full_data</td></tr><tr><th scope="row">Reading the structure</th><td>full</td></tr><tr><th scope="row">Steps that ran</th><td>connectivity</td></tr><tr><th scope="row">Steps not reached</th><td>full_data_compare</td></tr><tr><th scope="row">Steps not selected</th><td>row_count</td></tr><tr><th scope="row">Source version</th><td>23.26.3.0.0</td></tr><tr><th scope="row">Target version</th><td>PostgreSQL 18.6 on x86_64-pc-linux-gnu</td></tr><tr><th scope="row">Settings</th><td>checksum_limit: 100, sample_limit: , snapshot_consistent: no, schema_options: </td></tr></tbody>
+  </table>
+  <table>
+    <thead><tr><th>Item</th><th>Check id</th><th>Category</th><th>Severity</th><th>Took</th><th>Scope</th><th>Encoding version</th><th>Key kind</th><th>Workers</th><th>Partitions</th><th>Why not split</th><th>Rows per second</th><th>Resumed</th><th>Snapshot consistent</th><th>Mismatch files</th><th>Failure code</th><th>Normalisation rules</th></tr></thead>
+    <tbody><tr><td>HR.EMP.BONUS</td><td>null_count:HR.EMP.BONUS</td><td>NULL_COUNT</td><td>MEDIUM</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>HR.EMP</td><td>row_count:HR.EMP</td><td>ROW_COUNT</td><td>HIGH</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>q1</td><td>custom_query:q1</td><td>CUSTOM_QUERY</td><td>MEDIUM</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>HR.BIG</td><td>full_data_compare:HR.BIG</td><td>FULL_DATA</td><td>HIGH</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td>FDV-ENC v3</td><td>primary_key</td><td>1</td><td>2</td><td></td><td>833.3</td><td>no</td><td>no</td><td>0</td><td>partition_failed</td><td>empty_string_is_null: yes, unicode_nfc: no</td></tr><tr><td>HR.CANCELLED</td><td>full_data_compare:HR.CANCELLED</td><td>FULL_DATA</td><td>HIGH</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td>FDV-ENC v3</td><td>primary_key</td><td>1</td><td>1</td><td></td><td>833.3</td><td>no</td><td>no</td><td>0</td><td>cancelled</td><td>empty_string_is_null: yes, unicode_nfc: no</td></tr><tr><td>HR.ORDERS</td><td>full_data_compare:HR.ORDERS</td><td>FULL_DATA</td><td>HIGH</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td>FDV-ENC v3</td><td>primary_key</td><td>1</td><td>1</td><td></td><td>833.3</td><td>no</td><td>no</td><td>0</td><td></td><td>empty_string_is_null: yes, unicode_nfc: no</td></tr><tr><td>HR.DOCS</td><td>full_data_compare:HR.DOCS</td><td>FULL_DATA</td><td>MEDIUM</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td>FDV-ENC v3</td><td>unique</td><td>1</td><td>1</td><td></td><td>833.3</td><td>no</td><td>no</td><td>0</td><td></td><td>empty_string_is_null: yes, unicode_nfc: no</td></tr><tr><td>HR.NO_KEY</td><td>full_data_compare:HR.NO_KEY</td><td>FULL_DATA</td><td>MEDIUM</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>HR.T</td><td>checksum:HR.T</td><td>CHECKSUM</td><td>MEDIUM</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>Source database</td><td>connectivity:source</td><td>CONNECTIVITY</td><td>INFO</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>HR</td><td>schema:HR</td><td>SCHEMA</td><td>INFO</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>HR.CUSTOMERS</td><td>full_data_compare:HR.CUSTOMERS</td><td>FULL_DATA</td><td>MEDIUM</td><td>1.2 s</td><td>Every row compared by key with SHA-256</td><td>FDV-ENC v3</td><td>primary_key</td><td>1</td><td>1</td><td></td><td>833.3</td><td>no</td><td>no</td><td>0</td><td></td><td>empty_string_is_null: yes, unicode_nfc: no</td></tr></tbody>
+  </table>
+</details>
+<p class="print-hint">Use your browser&#39;s Print command to save this report as a PDF.</p>
+</main>
+</body>
+</html>

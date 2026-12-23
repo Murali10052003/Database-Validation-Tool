@@ -71,7 +71,7 @@ class ObjectComparator:
                     results.append(
                         self._constraint_result(
                             src_schema, src_table, con, ValidationStatus.NOT_SUPPORTED,
-                            Severity.INFO, "not supported by target database",
+                            Severity.INFO, self._constraint_unsupported_message(con),
                         )
                     )
                     continue
@@ -87,7 +87,7 @@ class ObjectComparator:
                     results.append(
                         self._constraint_result(
                             src_schema, src_table, con, status, severity,
-                            "constraint missing in target",
+                            self._constraint_missing_message(con),
                         )
                     )
         return results
@@ -114,7 +114,7 @@ class ObjectComparator:
                     severity = Severity.HIGH if idx.unique else Severity.LOW
                     results.append(
                         self._index_result(
-                            fqn, idx, status, severity, "index missing in target"
+                            fqn, idx, status, severity, self._index_missing_message(idx)
                         )
                     )
         return results
@@ -144,7 +144,7 @@ class ObjectComparator:
                     results.append(
                         self._sequence_result(
                             fqn, seq, ValidationStatus.FAIL,
-                            "sequence missing in target",
+                            self._sequence_missing_message(seq),
                         )
                     )
         return results
@@ -168,7 +168,7 @@ class ObjectComparator:
                 if not supported:
                     results.append(
                         self._view_result(fqn, view, ValidationStatus.NOT_SUPPORTED,
-                                           Severity.INFO, "not supported by target database")
+                                           Severity.INFO, self._view_unsupported_message(view))
                     )
                 elif view.name.casefold() in target_names:
                     results.append(
@@ -177,7 +177,7 @@ class ObjectComparator:
                 else:
                     results.append(
                         self._view_result(fqn, view, ValidationStatus.FAIL, Severity.HIGH,
-                                          "view missing in target")
+                                          self._view_missing_message(view))
                     )
         return results
 
@@ -203,7 +203,8 @@ class ObjectComparator:
                 if not self._routine_supported(routine):
                     results.append(
                         self._routine_result(fqn, routine, ValidationStatus.NOT_SUPPORTED,
-                                             Severity.INFO, "not supported by target database")
+                                             Severity.INFO,
+                                             self._routine_unsupported_message(routine))
                     )
                 elif (routine.routine_type, routine.name.casefold()) in target_sigs:
                     results.append(
@@ -212,7 +213,8 @@ class ObjectComparator:
                 else:
                     results.append(
                         self._routine_result(fqn, routine, ValidationStatus.FAIL,
-                                            Severity.MEDIUM, "routine missing in target")
+                                            Severity.MEDIUM,
+                                            self._routine_missing_message(routine))
                     )
         return results
 
@@ -231,7 +233,8 @@ class ObjectComparator:
                 if not self._caps.triggers:
                     results.append(
                         self._trigger_result(fqn, trigger, ValidationStatus.NOT_SUPPORTED,
-                                             Severity.INFO, "not supported by target database")
+                                             Severity.INFO,
+                                             self._trigger_unsupported_message(trigger))
                     )
                 elif trigger.name.casefold() in target_names:
                     results.append(
@@ -240,7 +243,8 @@ class ObjectComparator:
                 else:
                     results.append(
                         self._trigger_result(fqn, trigger, ValidationStatus.FAIL,
-                                            Severity.MEDIUM, "trigger missing in target")
+                                            Severity.MEDIUM,
+                                            self._trigger_missing_message(trigger))
                     )
         return results
 
@@ -257,7 +261,7 @@ class ObjectComparator:
             if not self._caps.partitions:
                 results.append(
                     self._partition_result(fqn, src_table, ValidationStatus.NOT_SUPPORTED,
-                                          Severity.INFO, "partitioning not supported by target")
+                                          Severity.INFO, self._partition_unsupported_message())
                 )
             elif tgt_table is not None and tgt_table.partitions:
                 results.append(
@@ -266,7 +270,8 @@ class ObjectComparator:
             else:
                 results.append(
                     self._partition_result(fqn, src_table, ValidationStatus.FAIL,
-                                          Severity.MEDIUM, "table is not partitioned in target")
+                                          Severity.MEDIUM,
+                                          self._partition_missing_message(src_table))
                 )
         return results
 
@@ -347,6 +352,120 @@ class ObjectComparator:
             return self._caps.procedures
         return self._caps.functions
 
+    # -- finding messages ----------------------------------------------------
+    # Each message names the specific object and its defining detail (columns,
+    # check expression, referenced table) so the Finding column is meaningful
+    # on its own, without requiring the reader to also inspect the check row.
+
+    @staticmethod
+    def _constraint_label(con: ConstraintModel) -> str:
+        label = con.constraint_type.value.replace("_", " ")
+        cols = ", ".join(con.columns)
+        detail = f" on ({cols})" if cols else ""
+        if con.constraint_type is ConstraintType.CHECK and con.check_expression:
+            detail += f" [{con.check_expression}]"
+        if con.constraint_type is ConstraintType.FOREIGN_KEY and con.references is not None:
+            ref_cols = ", ".join(con.references.ref_columns)
+            detail += f" -> {con.references.ref_table}({ref_cols})"
+        return f"{label} constraint '{con.name}'{detail}"
+
+    @classmethod
+    def _constraint_missing_message(cls, con: ConstraintModel) -> str:
+        return f"{cls._constraint_label(con)} not found in target"
+
+    @classmethod
+    def _constraint_unsupported_message(cls, con: ConstraintModel) -> str:
+        return f"{cls._constraint_label(con)} is not supported by the target database"
+
+    @staticmethod
+    def _index_missing_message(idx: IndexModel) -> str:
+        kind = "Unique index" if idx.unique else "Index"
+        cols = ", ".join(c.name for c in idx.columns)
+        return f"{kind} '{idx.name}' on ({cols}) not found in target"
+
+    @staticmethod
+    def _sequence_missing_message(seq: SequenceModel) -> str:
+        return f"Sequence '{seq.name}' not found in target"
+
+    @staticmethod
+    def _view_label(view: ViewModel) -> str:
+        kind = "Materialized view" if view.materialized else "View"
+        return f"{kind} '{view.name}'"
+
+    @classmethod
+    def _view_missing_message(cls, view: ViewModel) -> str:
+        return f"{cls._view_label(view)} not found in target"
+
+    @classmethod
+    def _view_unsupported_message(cls, view: ViewModel) -> str:
+        return f"{cls._view_label(view)} is not supported by the target database"
+
+    @staticmethod
+    def _routine_label(routine: RoutineModel) -> str:
+        return f"{routine.routine_type.value.capitalize()} '{routine.name}'"
+
+    @classmethod
+    def _routine_missing_message(cls, routine: RoutineModel) -> str:
+        return f"{cls._routine_label(routine)} not found in target"
+
+    @classmethod
+    def _routine_unsupported_message(cls, routine: RoutineModel) -> str:
+        return f"{cls._routine_label(routine)} is not supported by the target database"
+
+    @staticmethod
+    def _trigger_missing_message(trigger: TriggerModel) -> str:
+        return f"Trigger '{trigger.name}' not found on target table"
+
+    @staticmethod
+    def _trigger_unsupported_message(trigger: TriggerModel) -> str:
+        return f"Trigger '{trigger.name}' is not supported by the target database"
+
+    @staticmethod
+    def _partition_missing_message(table: TableModel) -> str:
+        strategy = next((p.strategy for p in table.partitions if p.strategy), None)
+        label = f"{strategy} partitioning" if strategy else "Partitioning"
+        return f"{label} not found on target table ({len(table.partitions)} source partitions)"
+
+    @staticmethod
+    def _partition_unsupported_message() -> str:
+        return "Table partitioning is not supported by the target database"
+
+    # -- Object/Check column + presence fields ------------------------------
+    # These describe the specific database object (name, kind, defining detail) separately from
+    # its owning table, and translate status into an explicit source/target presence flag plus a
+    # short, fixed Finding-column tag — so the UI never has to parse a sentence to learn what
+    # object is missing.
+
+    _CONSTRAINT_KIND = {
+        ConstraintType.PRIMARY_KEY: "Primary key",
+        ConstraintType.FOREIGN_KEY: "Foreign key",
+        ConstraintType.UNIQUE: "Unique constraint",
+        ConstraintType.CHECK: "Check constraint",
+    }
+
+    @classmethod
+    def _constraint_detail(cls, con: ConstraintModel) -> str | None:
+        if con.constraint_type is ConstraintType.CHECK and con.check_expression:
+            return f"Rule: {con.check_expression}"
+        if con.constraint_type is ConstraintType.FOREIGN_KEY and con.references is not None:
+            ref_cols = ", ".join(con.references.ref_columns)
+            cols = ", ".join(con.columns)
+            return f"Columns: {cols} → {con.references.ref_table}({ref_cols})"
+        if con.columns:
+            return f"Columns: {', '.join(con.columns)}"
+        return None
+
+    @staticmethod
+    def _presence_fields(
+        status: ValidationStatus, *, missing_text: str = "Not created in target"
+    ) -> tuple[bool, bool | None, str | None]:
+        """(source_value, target_value, finding_summary) for an existence-based check."""
+        if status is ValidationStatus.PASS:
+            return True, True, None
+        if status is ValidationStatus.NOT_SUPPORTED:
+            return True, None, "Not supported by target"
+        return True, False, missing_text
+
     # -- result builders ---------------------------------------------------
 
     def _constraint_result(
@@ -360,13 +479,21 @@ class ObjectComparator:
     ) -> ValidationResult:
         fqn = f"{schema.name}.{table.name}"
         cols = ",".join(con.columns)
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"constraint:{fqn}.{con.name}",
             category=ValidationCategory.CONSTRAINT,
             object_type=con.constraint_type.value,
             source_object=f"{fqn} ({con.constraint_type.value} {cols})",
+            object_parent=fqn,
+            object_name=con.name,
+            object_kind=self._CONSTRAINT_KIND.get(con.constraint_type, "Constraint"),
+            object_detail=self._constraint_detail(con),
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
             message=message if status is ValidationStatus.NOT_SUPPORTED else None,
         )
@@ -381,13 +508,21 @@ class ObjectComparator:
     ) -> ValidationResult:
         cols = ",".join(c.name for c in idx.columns)
         kind = "UNIQUE INDEX" if idx.unique else "INDEX"
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"index:{table_fqn}.{idx.name}",
             category=ValidationCategory.INDEX,
             object_type="INDEX",
             source_object=f"{table_fqn} ({kind} {cols})",
+            object_parent=table_fqn,
+            object_name=idx.name,
+            object_kind="Unique index" if idx.unique else "Index",
+            object_detail=f"Columns: {', '.join(c.name for c in idx.columns)}",
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
         )
 
@@ -398,13 +533,20 @@ class ObjectComparator:
         status: ValidationStatus,
         message: str | None = None,
     ) -> ValidationResult:
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"sequence:{fqn}",
             category=ValidationCategory.SEQUENCE,
             object_type="SEQUENCE",
             source_object=fqn,
+            object_parent=fqn.rsplit(f".{seq.name}", 1)[0] if "." in fqn else None,
+            object_name=seq.name,
+            object_kind="Sequence",
             status=status,
             severity=Severity.INFO if status is ValidationStatus.PASS else Severity.LOW,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
         )
 
@@ -417,13 +559,20 @@ class ObjectComparator:
         message: str | None = None,
     ) -> ValidationResult:
         kind = "MATERIALIZED VIEW" if view.materialized else "VIEW"
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"view:{fqn}",
             category=ValidationCategory.VIEW,
             object_type=kind,
             source_object=f"{fqn} ({kind})",
+            object_parent=fqn.rsplit(f".{view.name}", 1)[0] if "." in fqn else None,
+            object_name=view.name,
+            object_kind="Materialized view" if view.materialized else "View",
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
             message=message if status is ValidationStatus.NOT_SUPPORTED else None,
         )
@@ -436,13 +585,20 @@ class ObjectComparator:
         severity: Severity,
         message: str | None = None,
     ) -> ValidationResult:
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"routine:{fqn}",
             category=ValidationCategory.ROUTINE,
             object_type=routine.routine_type.value,
             source_object=f"{fqn} ({routine.routine_type.value})",
+            object_parent=fqn.rsplit(f".{routine.name}", 1)[0] if "." in fqn else None,
+            object_name=routine.name,
+            object_kind=routine.routine_type.value.capitalize(),
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
             message=message if status is ValidationStatus.NOT_SUPPORTED else None,
         )
@@ -460,13 +616,21 @@ class ObjectComparator:
         source_object = (
             f"{table_fqn}.{trigger.name} ({label})" if label else f"{table_fqn}.{trigger.name}"
         )
+        source_value, target_value, finding_summary = self._presence_fields(status)
         return ValidationResult(
             check_id=f"trigger:{table_fqn}.{trigger.name}",
             category=ValidationCategory.TRIGGER,
             object_type="TRIGGER",
             source_object=source_object,
+            object_parent=table_fqn,
+            object_name=trigger.name,
+            object_kind="Trigger",
+            object_detail=f"Timing: {label}" if label else None,
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
             message=message if status is ValidationStatus.NOT_SUPPORTED else None,
         )
@@ -482,13 +646,22 @@ class ObjectComparator:
         strategy = next((p.strategy for p in table.partitions if p.strategy), None)
         count = len(table.partitions)
         label = f"{strategy} · {count} partitions" if strategy else f"{count} partitions"
+        source_value, target_value, finding_summary = self._presence_fields(
+            status, missing_text="Not partitioned in target"
+        )
         return ValidationResult(
             check_id=f"partition:{table_fqn}",
             category=ValidationCategory.PARTITION,
             object_type="PARTITION",
             source_object=f"{table_fqn} ({label})",
+            object_parent=table_fqn,
+            object_kind="Partitioning",
+            object_detail=f"Strategy: {label}",
             status=status,
             severity=severity,
+            source_value=source_value,
+            target_value=target_value,
+            finding_summary=finding_summary,
             differences=[message] if message and status is not ValidationStatus.PASS else [],
             message=message if status is ValidationStatus.NOT_SUPPORTED else None,
         )

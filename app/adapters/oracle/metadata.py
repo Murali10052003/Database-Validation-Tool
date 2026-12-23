@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from app.adapters._helpers import schema_name_filter
-from app.core.enums import DatabaseType, GeneratedValueStrategy
+from app.core.enums import DatabaseType, GeneratedValueStrategy, LogicalType
 from app.models.column import ColumnModel
 from app.models.constraint import ConstraintModel, ConstraintType, ForeignKeyReference
 from app.models.database import QueryResult
@@ -357,7 +357,14 @@ class OracleMetadataCollector:
         length = int(char_length) if char_length else (int(data_length) if data_length else None)
         precision = int(data_precision) if data_precision is not None else None
         scale = int(data_scale) if data_scale is not None else None
-        normalized = self._normalizer.normalize(data_type, length, precision, scale)
+        normalized = self._normalizer.normalize(
+            data_type, length, precision, scale, fractional_digits=scale
+        )
+        reason = (
+            self._normalizer.unknown_reason(data_type)
+            if normalized.logical_type == LogicalType.UNKNOWN
+            else None
+        )
         is_identity = str(identity_column).upper() == "YES"
         is_generated = str(virtual_column).upper() == "YES"
         ident = normalize_identifier(name, DatabaseType.ORACLE)
@@ -377,6 +384,7 @@ class OracleMetadataCollector:
                 GeneratedValueStrategy.IDENTITY if is_identity else GeneratedValueStrategy.NONE
             ),
             quoted=ident.quoted,
+            extra={"unknown_reason": reason} if reason else {},
         )
 
 

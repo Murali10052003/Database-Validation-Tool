@@ -270,3 +270,94 @@ async def test_refresh_run_persists_exact_snapshots_and_reuses_without_discovery
     rejected = await service.run_validation(config)
     assert rejected.report.overall_status == "FAIL"
     assert rejected.report.results[-1].check_id == "discovery"
+
+def test_v2_catalog_upgrades_to_the_current_version_with_a_backup_and_keeps_its_data(tmp_path):
+    path = tmp_path / "catalog.sqlite3"
+    catalog = Catalog(path)
+    saved = catalog.save_connection(dict(label="Keep", type="oracle", host="h", username="u"))
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            "DROP TABLE full_compare_checkpoints; DROP TABLE full_compare_throughput; "
+            "DELETE FROM schema_migrations WHERE version IN (3,4); PRAGMA user_version=2;")
+    upgraded = Catalog(path)
+    assert upgraded.connections() == [saved]
+    backups = list((tmp_path / "backups").glob("catalog-v2-*.sqlite3"))
+    assert len(backups) == 1
+    with sqlite3.connect(backups[0]) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version").fetchall() == [
+                (1,), (2,), (3,), (4,)]
+    upgraded.record_throughput("s", "t", 1, 1000.0)
+    assert upgraded.recent_throughput("s", "t") == [(1, 1000.0)]
+
+
+def test_v3_catalog_upgrades_to_v4_once_and_is_idempotent(tmp_path):
+    path = tmp_path / "catalog.sqlite3"
+    Catalog(path)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            "DROP TABLE full_compare_checkpoints; DELETE FROM schema_migrations WHERE version=4; "
+            "PRAGMA user_version=3;")
+    Catalog(path)
+    Catalog(path)  # already current: no second backup
+    assert len(list((tmp_path / "backups").glob("catalog-v3-*.sqlite3"))) == 1
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute(
+            "SELECT count(*) FROM schema_migrations WHERE version=4").fetchone()[0] == 1
+
+
+def test_checkpoints_are_saved_atomically_updated_and_read_back_per_run(tmp_path):
+    from app.core.config import MigrationConfig
+
+    catalog = Catalog(tmp_path / "catalog.sqlite3")
+    config = MigrationConfig(migration={"name": "Journal"},
+                             source={"type": "oracle", "host": "h", "username": "u"},
+                             target={"type": "azure_postgresql", "host": "t", "username": "u"})
+    catalog.start_run("a" * 12, config)
+    row = {"partition_no": 0, "low": "null", "high": "[1]", "status": "pending",
+           "counters_json": "{}", "mismatch_file": None, "plan_hash": "h1"}
+    catalog.save_checkpoints("a" * 12, "HR.T", [row, {**row, "partition_no": 1}])
+    catalog.save_checkpoints("a" * 12, "HR.T", [{**row, "status": "completed", "plan_hash": "h2"}])
+    found = catalog.checkpoints("a" * 12)
+    assert sorted(found["HR.T"]) == [0, 1]
+    assert found["HR.T"][0]["status"] == "completed" and found["HR.T"][0]["plan_hash"] == "h2"
+    assert found["HR.T"][1]["status"] == "pending"
+    assert catalog.checkpoints("b" * 12) == {}
+
+
+def test_the_resume_link_survives_the_final_config_update(tmp_path):
+    from app.core.config import MigrationConfig
+
+    catalog = Catalog(tmp_path / "catalog.sqlite3")
+    config = MigrationConfig(migration={"name": "Journal"},
+                             source={"type": "oracle", "host": "h", "username": "u"},
+                             target={"type": "azure_postgresql", "host": "t", "username": "u"})
+    catalog.start_run("c" * 12, config, resumed_from="a" * 12, resume_count=2)
+    catalog.update_run_config("c" * 12, config)
+    lineage = catalog.run_lineage("c" * 12)
+    assert (lineage["resumed_from"], lineage["resume_count"]) == ("a" * 12, 2)
+    assert catalog.run_lineage("f" * 12) is None
+
+
+def test_a_fresh_catalog_is_current_and_makes_no_backup(tmp_path):
+    Catalog(tmp_path / "catalog.sqlite3")
+    assert not (tmp_path / "backups").exists()
+    with sqlite3.connect(tmp_path / "catalog.sqlite3") as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+
+
+def test_throughput_is_kept_per_pair_newest_first_and_bounded(tmp_path):
+    catalog = Catalog(tmp_path / "catalog.sqlite3")
+    for index in range(205):
+        catalog.record_throughput("s", "t", 1 + index % 2, 1000.0 + index)
+    catalog.record_throughput("s", "other", 1, 5.0)
+    catalog.record_throughput("s", "t", 1, 0.0)  # ignored: not a measurement
+    catalog.record_throughput("s", "t", 0, 10.0)
+    recent = catalog.recent_throughput("s", "t", limit=500)
+    assert len(recent) == 200 and recent[0] == (1 + 204 % 2, 1204.0)
+    assert catalog.recent_throughput("s", "other") == [(1, 5.0)]
+    assert catalog.recent_throughput("x", "y") == []
