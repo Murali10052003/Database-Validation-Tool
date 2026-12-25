@@ -220,6 +220,21 @@ class DiscoverResponse(BaseModel):
     table_count: int = 0
 
 
+class DatabaseOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    can_connect: bool
+
+
+class DatabaseListResponse(BaseModel):
+    """Databases on the server one connection is signed in to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    databases: list[DatabaseOption] = Field(default_factory=list)
+
+
 class SchemaListResponse(BaseModel):
     """Visible schema names for one connection (no tables or columns)."""
 
@@ -415,7 +430,7 @@ class EstimateCheck(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # structure | row_count | aggregate | checksum | referential_integrity | full_data_compare
+    # structure | row_count | aggregate | referential_integrity | full_data_compare
     check: str
     label: str
     covers: str

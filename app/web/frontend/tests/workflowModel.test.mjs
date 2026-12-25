@@ -54,6 +54,24 @@ test("picking toggles the selected side and blocks invalid pairs", () => {
   assert.deepEqual(model.pickDecision("source", "c", selected, false), { action: "set" });
 });
 
+test("picking another database keeps the server key; another host or user changes it", () => {
+  const connection = { type: "azure_postgresql", host: "pg", port: 5432, username: "u", database: "finance" };
+  assert.equal(model.serverKey(connection), model.serverKey({ ...connection, database: "hr" }));
+  assert.notEqual(model.serverKey(connection), model.serverKey({ ...connection, host: "other" }));
+  assert.notEqual(model.serverKey(connection), model.serverKey({ ...connection, username: "v" }));
+});
+
+test("a listed server waits until the connection's database has been picked", () => {
+  const connection = { type: "azure_postgresql", host: "pg", username: "u", database: "finance" };
+  const server = model.serverKey(connection);
+  assert.equal(model.awaitingDatabase({ server }, connection), true);
+  assert.equal(model.awaitingDatabase({ server, picked: "hr" }, connection), true);
+  assert.equal(model.awaitingDatabase({ server, picked: "finance" }, connection), false);
+  // No list (not PostgreSQL, or listing failed) or another server: nothing to pick.
+  assert.equal(model.awaitingDatabase(null, connection), false);
+  assert.equal(model.awaitingDatabase({ server }, { ...connection, host: "other" }), false);
+});
+
 test("links hold ids and step only; deleted ids and later steps are reported", () => {
   assert.equal(model.linkSearch("a", null, "discovery"), "source=a&step=discovery");
   const parsed = model.parseLink(new URLSearchParams("source=gone&target=b&step=review&from=connections"), ["a", "b"]);

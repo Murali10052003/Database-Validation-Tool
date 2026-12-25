@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api/client";
-import type { ValidationReport } from "../api/types";
+import type { EstimateResponse, MigrationRequest, ValidationReport } from "../api/types";
 import { CANCELLED_REPORT_NOTE } from "../components/validation/runProgressModel";
 import { useActivity } from "./ActivityContext";
 import { useToast } from "./ToastContext";
@@ -19,6 +19,8 @@ interface ActiveRunCtx {
   // How the run ended when it did not finish (failed | interrupted | cancelled).
   runEndState: string | null;
   cancelling: boolean;
+  estimating: boolean;
+  estimateValidation: (payload: MigrationRequest) => Promise<EstimateResponse>;
   // Whether the run compared every row (the full data progress is only shown for those).
   runFullData: boolean;
   resultsOpen: boolean;
@@ -49,6 +51,8 @@ export function ActiveRunProvider({ children }: { children: ReactNode }) {
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [runEndState, setRunEndState] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [estimating, setEstimating] = useState(false);
+  const estimatePending = useRef(false);
   const [runFullData, setRunFullData] = useState(false);
   const [resultsOpen, setResultsOpen] = useState(false);
   const [tabHidden, setTabHidden] = useState(true);
@@ -114,7 +118,20 @@ export function ActiveRunProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [tabHidden, progress.running, progress.done]);
 
+  const estimateValidation = useCallback<ActiveRunCtx["estimateValidation"]>(async payload => {
+    if (estimatePending.current) throw new Error("An estimate is already running.");
+    estimatePending.current = true;
+    setEstimating(true);
+    try {
+      return await api.estimateValidation(payload);
+    } finally {
+      estimatePending.current = false;
+      setEstimating(false);
+    }
+  }, []);
+
   const start = useCallback<ActiveRunCtx["start"]>(async (full, submit, resumeOf) => {
+    if (estimatePending.current) throw new Error("Wait for the estimate to finish before starting validation.");
     setProgress({ running: true, done: false, success: false });
     setResultsOpen(true);
     setReport(null);
@@ -156,7 +173,7 @@ export function ActiveRunProvider({ children }: { children: ReactNode }) {
   }, [runId, push]);
 
   const value = useMemo<ActiveRunCtx>(() => ({
-    progress, progressError, runId, report, runEndState, cancelling, runFullData, resultsOpen,
+    progress, progressError, runId, report, runEndState, cancelling, estimating, estimateValidation, runFullData, resultsOpen,
     tabVisible: !tabHidden && !resultsOpen && (progress.running || progress.done),
     resume, setResume, start, cancel, confirmingCancel,
     askCancel: () => setConfirmingCancel(true),
@@ -164,7 +181,7 @@ export function ActiveRunProvider({ children }: { children: ReactNode }) {
     openResults: () => setResultsOpen(true),
     closeResults: () => setResultsOpen(false),
     dismissTab: () => setTabHidden(true),
-  }), [progress, progressError, runId, report, runEndState, cancelling, runFullData, resultsOpen, tabHidden, resume, setResume, start, cancel, confirmingCancel]);
+  }), [progress, progressError, runId, report, runEndState, cancelling, estimating, estimateValidation, runFullData, resultsOpen, tabHidden, resume, setResume, start, cancel, confirmingCancel]);
   return <ActiveRunContext.Provider value={value}>{children}</ActiveRunContext.Provider>;
 }
 

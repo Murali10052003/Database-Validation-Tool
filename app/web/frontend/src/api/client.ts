@@ -7,6 +7,7 @@ import type {
   PlanProgress,
   PlanResponse,
   ReportListItem,
+  DatabaseListResponse,
   SchemaListResponse,
   TestConnectionResponse,
   ValidationReport,
@@ -64,6 +65,8 @@ export const api = {
     postJSON<TestConnectionResponse>("/api/test-connection", payload),
   testSingleConnection: (payload: Partial<ConnectionInput>) =>
     postJSON<ConnectionCheck>("/api/test-connection/single", payload),
+  listDatabases: (payload: Partial<ConnectionInput>) =>
+    postJSON<DatabaseListResponse>("/api/databases", payload),
   listSchemas: (payload: Partial<ConnectionInput>) =>
     postJSON<SchemaListResponse>("/api/schemas", payload),
   plan: async (payload: MigrationRequest, progressId?: string) =>

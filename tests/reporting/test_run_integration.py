@@ -35,7 +35,7 @@ async def test_quick_run_manifest_and_events(tmp_path, monkeypatch, oracle_conn_
     monkeypatch.setattr(adapter_factory, "create", lambda connection: MockAdapter(DatabaseType.ORACLE, [schema]))
     run = await MigrationService(settings).run_validation(config)
     assert run.report.coverage.not_reached_stages == []
-    assert "checksum" in run.report.coverage.not_selected_stages
+    assert "aggregate" in run.report.coverage.not_selected_stages
     assert run.report.run_id == run.id
     events = RunLogService(settings).events(run.id)["items"]
     assert any(event["stage"] == "cleanup" for event in events)
@@ -52,5 +52,5 @@ async def test_connection_failure_marks_unreached_stages(tmp_path, monkeypatch, 
     monkeypatch.setattr(adapter_factory, "create", lambda connection: MockAdapter(DatabaseType.ORACLE, [], connect_ok=False))
     run = await MigrationService(settings).run_validation(config)
     assert run.report.overall_status.value == "FAIL"
-    assert "checksum" in run.report.coverage.not_reached_stages
+    assert "aggregate" in run.report.coverage.not_reached_stages
     assert run.report.coverage.reached_stages == ["connectivity"]

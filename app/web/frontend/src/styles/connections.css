@@ -64,6 +64,7 @@
 /* Connection fields: stronger borders, labels and placeholders so each field is easy to see. */
 .connection-editors .input, .connections-dialog .input { border: 1.5px solid var(--field-border); }
 .connection-editors .input:hover:not(:focus):not(:disabled), .connections-dialog .input:hover:not(:focus):not(:disabled) { border-color: var(--field-border-hover); }
+.connection-editors .input:disabled { opacity: 0.55; cursor: not-allowed; }
 .connection-editors .input:focus, .connections-dialog .input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
 .connection-editors .input { border-width: 1px; }
 .connection-editors .input:focus { --conn-field-fill: linear-gradient(var(--surface), var(--surface)); --conn-field-border: linear-gradient(120deg, color-mix(in srgb, var(--conn-accent) 75%, var(--border-strong)), color-mix(in srgb, var(--conn-gradient-end) 75%, var(--border-strong))); border-color: transparent; background: var(--conn-field-fill) padding-box, var(--conn-field-border) border-box; box-shadow: none; }

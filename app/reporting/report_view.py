@@ -636,8 +636,7 @@ def _next_steps(detail: FullCompareDetail, status: ValidationStatus) -> list[str
         steps.append("Some keys appear more than once. Check the primary or unique key on the "
                      "target.")
     if status == ValidationStatus.NOT_SUPPORTED:
-        steps.append("This table has no usable key. Add a primary or unique key, or use the "
-                     "checksum check.")
+        steps.append("This table has no usable key. Add a primary or unique key.")
     if not steps and status == ValidationStatus.WARNING:
         steps.append("Read the notes: the rows match, with some caveats.")
     return steps
@@ -861,10 +860,11 @@ def _technical(report: ValidationReport, items: list[ItemView],
             failure_code=detail.failure if detail else None))
     settings: dict[str, Any] = {}
     if coverage is not None:
-        settings = {"checksum_limit": coverage.checksum_limit,
-                    "sample_limit": coverage.sample_limit,
+        settings = {"sample_limit": coverage.sample_limit,
                     "snapshot_consistent": coverage.snapshot_consistent,
                     "schema_options": dict(coverage.schema_options)}
+        if coverage.checksum_limit is not None:
+            settings = {"checksum_limit": coverage.checksum_limit, **settings}
     return TechnicalView(
         run_id=report.run_id, migration_id=report.migration_id, profile=report.profile.value,
         mode=_mode(report), discovery_mode=coverage.discovery_mode if coverage else None,

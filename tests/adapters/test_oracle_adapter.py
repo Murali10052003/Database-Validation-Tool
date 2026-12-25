@@ -12,7 +12,6 @@ from app.adapters.oracle.adapter import OracleAdapter
 from app.core.enums import DatabaseType
 from app.core.exceptions import QueryError
 from app.models.capabilities import DatabaseCapabilities
-from app.validators.checksum import _digest
 
 
 class _CountingCursor:
@@ -118,7 +117,6 @@ async def test_oracle_fetch_materializes_lobs_before_closing_cursor(oracle_conn_
 
     expected = [(1, "large text", b"\x00\xff", "national text"), (2, None, None, None)]
     assert result.rows == expected
-    assert _digest(result.rows) == _digest(expected)
     cursor.close.assert_called_once()
 
 

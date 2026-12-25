@@ -182,8 +182,8 @@ async def test_engine_closes_profiling_right_after_the_last_profile_consumer(mon
         seen["extras_closed"] = [a.closed for a in h.extras]
         return []
 
-    await _run_engine(monkeypatch, h, ["row_count", "checksum"],
-                      {"row_count": consume, "checksum": later})
+    await _run_engine(monkeypatch, h, ["row_count", "custom_query"],
+                      {"row_count": consume, "custom_query": later})
     assert seen["runner_after_consumer"] is None
     assert seen["extras_closed"] and all(seen["extras_closed"])
 

@@ -71,7 +71,7 @@ export const CATEGORY_META: CategoryMeta[] = [
   { id: "rowCounts", label: "Row Counts", tab: "data", description: "Table row counts" },
   { id: "nullCounts", label: "NULL Counts", tab: "data", description: "Per-column NULL counts" },
   { id: "aggregates", label: "Aggregates", tab: "data", description: "Numeric aggregates" },
-  { id: "checksums", label: "Checksums", tab: "data", description: "Checksums subject to configured cap" },
+  { id: "checksums", label: "Checksums", tab: "data", description: "From reports saved before checksums were removed" },
   { id: "fullData", label: "Row-level data comparison", tab: "data", description: "Row-by-row comparison by primary key" },
   { id: "integrity", label: "Referential Integrity", tab: "integrity", description: "Orphan-row checks" },
 ];

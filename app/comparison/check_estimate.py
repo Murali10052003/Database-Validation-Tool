@@ -18,10 +18,9 @@ STRUCTURE_CHECKS = frozenset({
 COUNT_ROWS_PER_SEC = 5_000_000
 AGGREGATE_ROWS_PER_SEC = 2_000_000
 ORPHAN_ROWS_PER_SEC = 1_500_000
-# Fixed seconds: reading the structure, and one ordered fetch per table for the checksum.
+# Fixed seconds: reading the structure.
 STRUCTURE_BASE_SECONDS = 5.0
 STRUCTURE_SECONDS_PER_TABLE = 0.05
-CHECKSUM_SECONDS_PER_TABLE = 0.5
 # The range around the figure: an order-of-magnitude guess, not a measurement.
 LOW_FACTOR, HIGH_FACTOR = 0.5, 2.0
 
@@ -29,7 +28,6 @@ LABELS = {
     "structure": "Structure checks",
     "row_count": "Row counts",
     "aggregate": "Aggregates",
-    "checksum": "Checksums",
     "referential_integrity": "Referential integrity",
 }
 
@@ -88,9 +86,6 @@ def estimate_checks(
              for t in scanned], parallel_workers)
         estimates.append(_estimate("aggregate", f"{len(scanned)} tables with numeric columns",
                                    seconds))
-    if "checksum" in selected:
-        seconds = CHECKSUM_SECONDS_PER_TABLE * len(tables) / max(parallel_workers, 1)
-        estimates.append(_estimate("checksum", f"{len(tables)} tables", seconds))
     if "referential_integrity" in selected:
         keyed = [t for t in tables if t.foreign_keys]
         seconds = _scan_seconds(

@@ -13,23 +13,12 @@ export interface ReportRow {
 }
 
 export type ReportFilter = "all" | "FAIL" | "WARNING" | "PASS";
-export type ReportKind = "standard" | "full_data";
 
 export const REPORT_PAGE_SIZE = 25;
 
-export function reportKind(report: Pick<ReportRow, "mode">): ReportKind {
-  return report.mode === "full_data" ? "full_data" : "standard";
-}
-
-export function kindLabel(kind: ReportKind): string {
-  return kind === "full_data" ? "Row-level data comparison" : "Standard validation";
-}
-
-/** The reports of each kind, each keeping the order it came in (newest first). */
-export function splitByKind<T extends ReportRow>(reports: T[]): Record<ReportKind, T[]> {
-  const groups: Record<ReportKind, T[]> = { full_data: [], standard: [] };
-  for (const report of reports) groups[reportKind(report)].push(report);
-  return groups;
+/** What a report's run covered: the row comparison alone, or the checks of a profile. */
+export function reportScope(report: Pick<ReportRow, "mode">, profileLabel: string): string {
+  return report.mode === "full_data" ? "Row comparison only" : profileLabel;
 }
 
 /** FAIL and ERROR are listed together as failures; anything not pass or warning counts as other. */

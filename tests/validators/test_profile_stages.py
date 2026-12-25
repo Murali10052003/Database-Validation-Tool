@@ -12,24 +12,21 @@ def test_profiles_do_not_run_sample_data(profile):
     assert "sample_data" not in ValidationEngine()._registry
 
 
-def test_full_profile_keeps_checksum_and_aggregates():
-    stages = ValidationEngine.selected_stages(ValidationProfile.FULL)
-    assert "checksum" in stages
-    assert "aggregate" in stages
-
-
 def test_sampling_is_not_an_active_configuration_option():
     assert "sample_size" not in DataValidationConfig.model_fields
 
 
-def test_default_checksum_row_limit():
-    assert DataValidationConfig().chunk_size == 100
+def test_configurations_from_when_checksums_existed_still_load():
+    config = ValidationConfig(
+        selected_checks=["row_count", "checksum"], data={"checksum": True, "chunk_size": 5},
+    )
+    assert config.selected_checks == ["row_count"]
 
 
 def test_custom_selection_keeps_prerequisites_and_canonical_order():
     assert ValidationEngine.selected_stages(
-        ValidationProfile.CUSTOM, ["checksum", "row_count", "row_count"],
-    ) == ["connectivity", "discovery", "row_count", "checksum"]
+        ValidationProfile.CUSTOM, ["aggregate", "row_count", "row_count"],
+    ) == ["connectivity", "discovery", "row_count", "aggregate"]
 
 
 @pytest.mark.parametrize("selection", [[], ["unknown"], ["connectivity"]])

@@ -97,11 +97,16 @@ class DataValidationConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # Maximum ordered rows hashed per side; larger tables get partial checksum coverage.
-    chunk_size: int = Field(default=100, ge=1)
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_removed_settings(cls, value: Any) -> Any:
+        """Configurations from when checksum validation existed still load."""
+        if isinstance(value, dict):
+            return {k: v for k, v in value.items() if k not in {"checksum", "chunk_size"}}
+        return value
+
     batch_size: int = 10_000
     parallel_workers: int = 4
-    checksum: bool = False
     # Time limit for each exact row-count query (0 disables the limit).
     timeout_seconds: int = Field(default=300, ge=0)
     # "exact_then_estimate": when an exact COUNT(*) times out, compare the database's
@@ -282,14 +287,14 @@ class CustomValidationConfig(BaseModel):
 ValidationCheck = Literal[
     "schema", "constraints", "indexes", "sequences", "views", "routines",
     "triggers", "partitions", "rules", "row_count", "aggregate",
-    "referential_integrity", "checksum", "custom_query",
+    "referential_integrity", "custom_query",
 ]
 
 
 def _drop_removed_checks(value: Any) -> Any:
-    """Saved configurations from when "null_count" existed still load; it is ignored."""
+    """Saved configurations that list a removed check still load; it is ignored."""
     if isinstance(value, list):
-        return [check for check in value if check != "null_count"]
+        return [check for check in value if check not in {"null_count", "checksum"}]
     return value
 
 
@@ -427,17 +432,35 @@ class MigrationConfig(BaseModel):
             raise ConfigurationError(f"Invalid configuration in {p}: {exc}") from exc
 
 
+def _native_windows_path(name: str, fallback: Path) -> Path:
+    if os.name == "nt":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if not local_app_data:
+            raise ConfigurationError(
+                "LOCALAPPDATA is not set; set it or configure MV_CATALOG_PATH, "
+                "MV_REPORT_DIR and MV_RUN_LOG_DIR explicitly."
+            )
+        return Path(local_app_data) / "MigrationValidator-Native" / name
+    return fallback
+
+
 class Settings(BaseSettings):
     """Process-level settings sourced from the environment (``MV_`` prefix)."""
 
     model_config = SettingsConfigDict(env_prefix="MV_", env_file=".env", extra="ignore")
 
-    report_dir: Path = Path("reports")
-    catalog_path: Path = Field(default_factory=lambda: Path(
-        os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))
-    ) / "MigrationValidator" / "catalog.sqlite3")
+    report_dir: Path = Field(
+        default_factory=lambda: _native_windows_path("reports", Path("reports"))
+    )
+    catalog_path: Path = Field(default_factory=lambda: _native_windows_path(
+        "catalog.sqlite3",
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share")))
+        / "MigrationValidator" / "catalog.sqlite3",
+    ))
     log_level: str = "INFO"
-    run_log_dir: Path = Path("reports/logs")
+    run_log_dir: Path = Field(
+        default_factory=lambda: _native_windows_path("logs", Path("reports/logs"))
+    )
     run_log_retention_days: int = Field(default=0, ge=0)
     type_mappings_dir: Path = Path("config/type_mappings")
 

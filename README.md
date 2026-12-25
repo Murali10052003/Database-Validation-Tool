@@ -34,7 +34,7 @@ writing an adapter and registering it — the engine never changes.
 
 ### Databases and connections
 
-- Oracle, PostgreSQL, MySQL, Azure MySQL, SQL Server and Azure SQL, with connection
+- Oracle, PostgreSQL, MySQL and Azure MySQL, with connection
   tests before a run and Microsoft Entra ID sign-in for Azure PostgreSQL and Azure MySQL.
 
 ### Discovery and mapping
@@ -50,7 +50,7 @@ writing an adapter and registering it — the engine never changes.
 ### Validation
 
 - Structure checks: tables, columns, datatypes, indexes, constraints and other objects.
-- Data checks: row counts, numeric aggregates and checksums (and referential
+- Data checks: row counts and numeric aggregates (and referential
   integrity through the API, CLI and configuration files).
 - Custom source and target query assertions.
 - Quick, Standard and Custom check selections in the UI (Full also in the API and CLI), and
@@ -98,7 +98,7 @@ running. The estimate is optional.
 
 - The source and target are not read from one snapshot, so rows changed during a long
   run can appear as differences.
-- It runs on its own and does not include the standard checks (row counts, structure, checksums).
+- It runs on its own and does not include the standard checks (row counts, structure).
 
 Details: [Full data compare](technical-docs/full-data-compare.md).
 
@@ -119,8 +119,8 @@ application. Alternatively, install directly on Windows or Linux using
 [Local Installation Without Docker](#local-installation-without-docker).
 There are two Docker deployment options:
 
-1. **Run a pre-built image** — two architecture-specific images are already built and
-   included under `Images4/`. Load the archive that matches your CPU and start it.
+1. **Run a pre-built image** — if you have an image archive, load the one that matches
+   your CPU and start it.
 2. **Build the image from the Dockerfile** — compile the current source into a fresh
    image, then run it (or export it for distribution).
 
@@ -131,8 +131,8 @@ installation is needed to run a supplied image.
 
 - Docker Desktop running Linux containers, with Docker Compose v2 supporting `--wait`.
 - Network/VPN/firewall access from Docker to both databases and Microsoft sign-in.
-- An image matching your CPU architecture. The `v4.0` ARM64 build targets
-  **linux/arm64**; Intel/AMD PCs need **linux/amd64**. Check your processor type in
+- An image matching your CPU architecture: **linux/arm64** for ARM64 and
+  **linux/amd64** for Intel/AMD PCs. Check your processor type in
   Windows Settings > System > About > System type.
 
 Install [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
@@ -148,24 +148,15 @@ docker compose version
 The first command must show both Client and Server information. If either command
 fails, resolve the error before continuing.
 
-The image includes Oracle and PostgreSQL drivers. MySQL and SQL Server/Azure SQL
-require additional Python/system drivers; selecting an engine does not install them.
+Images built from the current Dockerfile include Oracle, PostgreSQL and MySQL
+drivers. Older images without the MySQL driver must be rebuilt to use MySQL.
 
 ### Option 1: Run a Pre-Built Image
 
-Two tested images are provided under `Images4/`, one per CPU architecture:
-
-| Architecture | Folder | Image archive | Image tag |
-| --- | --- | --- | --- |
-| ARM64 (`linux/arm64`) | `Images4/Migration-Validator-v4.0` | `migration-validator-v4.0-arm64.tar` | `migration-validator:v4.0` |
-| AMD64 (`linux/amd64`) | `Images4/Migration-Validator-v4.0` | `migration-validator-v4.0-amd64.tar` | `migration-validator:v4.0-amd64` |
-
-Each folder also ships the matching `docker-compose.yml`.
-
 #### 1. Prepare the Files
 
-Create `C:\MigrationValidator` and copy the `docker-compose.yml` and the `.tar`
-archive for your architecture from the matching `Images4/` folder into it:
+Create `C:\MigrationValidator` and copy `docker/docker-compose.yml` and your `.tar`
+archive for your architecture into it. For example:
 
 ```text
 C:\MigrationValidator\
@@ -173,12 +164,13 @@ C:\MigrationValidator\
     migration-validator-v4.0-arm64.tar
 ```
 
-Use the ARM64 TAR for an ARM-based PC and the AMD64 TAR for an Intel/AMD PC. The
-commands below expect the Compose file to be named `docker-compose.yml`.
+Use an ARM64 image for an ARM-based PC and an AMD64 image for an Intel/AMD PC. The
+archive names and tags below are examples; substitute those of your image. The
+commands expect the Compose file to be named `docker-compose.yml`.
 
 #### 2. Load the Image (First Installation Only)
 
-For the ARM64 release:
+For an example ARM64 image:
 
 ```powershell
 Set-Location C:\MigrationValidator
@@ -187,7 +179,7 @@ if ($LASTEXITCODE -ne 0) { throw "Image loading failed. Do not continue." }
 $env:MV_IMAGE = "migration-validator:v4.0"
 ```
 
-For the AMD64 release, use this block instead:
+For an example AMD64 image, use this block instead:
 
 ```powershell
 Set-Location C:\MigrationValidator
@@ -197,8 +189,7 @@ $env:MV_IMAGE = "migration-validator:v4.0-amd64"
 ```
 
 **Important:** Use the exact tag printed after `Loaded image:` as `MV_IMAGE`. The TAR
-filename does not determine its image tag. The ARM64 release uses
-`migration-validator:v4.0`, not `migration-validator:v4.0-arm64`.
+filename does not determine its image tag.
 
 #### 3. Start the Application
 
@@ -366,10 +357,9 @@ docker image inspect $env:MV_IMAGE --format '{{.Os}}/{{.Architecture}}'
 if ($LASTEXITCODE -ne 0) { throw "New image tag not found. Check MV_IMAGE." }
 ```
 
-Use the tag printed after `Loaded image:`. For an ARM64 release, use its ARM64 TAR and
-supplied tag, for example `migration-validator:v4.0` (the ARM64 tag has no `-arm64`
-suffix). Confirm the displayed
-platform matches your computer: `linux/arm64` or `linux/amd64`.
+Use the tag printed after `Loaded image:`. For an ARM64 image, use its ARM64 TAR and
+supplied tag. Confirm the displayed platform matches your computer: `linux/arm64` or
+`linux/amd64`.
 
 **D. Start the new version.** Keep the same data folder, port, and Compose project:
 
@@ -449,9 +439,6 @@ a single-user installation from source, not a managed PaaS deployment.
   The npm lockfile contains Microsoft package-feed URLs; restricted networks may
   need an approved mirror/lockfile supplied by the provider. Do not disable TLS.
 - Use accounts with SELECT and metadata visibility for the selected database scope.
-- For SQL Server/Azure SQL, install Microsoft ODBC Driver 18 for SQL Server
-  separately. On Linux, also install the distribution's unixODBC runtime; builds
-  without a compatible `pyodbc` wheel may need compiler and development packages.
 
 SQLite is accessed through Python's standard-library `sqlite3` module, not a
 `pip install sqlite3` package. Official Windows Python installers include it;
@@ -492,19 +479,16 @@ Stop if any command fails. Confirm `python --version` reports Python 3.12 before
 creating the environment. If it resolves to another version, use the absolute path
 to the Python 3.12 executable in the `python -m venv .venv` command.
 
-Configure a separate, persistent native data directory and start the application:
+Start the application:
 
 ```powershell
-$dataDir = Join-Path $env:LOCALAPPDATA "MigrationValidator-Native"
-New-Item -ItemType Directory -Force -Path $dataDir, "$dataDir\reports", "$dataDir\logs" | Out-Null
-$env:MV_CATALOG_PATH = Join-Path $dataDir "catalog.sqlite3"
-$env:MV_REPORT_DIR = Join-Path $dataDir "reports"
-$env:MV_RUN_LOG_DIR = Join-Path $dataDir "logs"
-$env:MV_TYPE_MAPPINGS_DIR = Join-Path $PWD.Path "config\type_mappings"
-$env:MV_WEB_HOST = "127.0.0.1"
-$env:MV_WEB_PORT = "8000"
 migration-validator-web
 ```
+
+The catalog, reports and logs are stored under `%LOCALAPPDATA%\MigrationValidator-Native`
+and created as needed. To restart in a new PowerShell session, return to the source
+directory, activate the virtual environment, and run `migration-validator-web` again.
+Existing reports and run history in this folder remain available.
 
 Open **http://127.0.0.1:8000**. In another PowerShell terminal, verify startup:
 
@@ -575,8 +559,7 @@ sign-in is not authentication for access to this application.
 
 - The default installation above includes Oracle and PostgreSQL drivers. To add
   MySQL, run the same virtual-environment Python with
-  `-m pip install -e ".[mysql]"`; for SQL Server/Azure SQL use `".[sqlserver]"`
-  and install ODBC Driver 18. An `all-drivers` extra is also available.
+  `-m pip install -e ".[mysql]"`.
 - Test source and target connections in the UI, discover/match objects, then run
   a small validation. For a database on the same machine use `localhost`, not
   Docker's `host.docker.internal`; for remote databases use reachable DNS names.
@@ -584,11 +567,16 @@ sign-in is not authentication for access to this application.
   [Microsoft Entra ID Authentication](technical-docs/entra-authentication.md) and register
   the exact callback shown in the UI. At the example URL it is
   `http://127.0.0.1:8000/static/auth-callback.html`.
-- Environment variables above are terminal-session settings. On every restart,
-  return to the source directory and reapply the storage and host/port settings.
-  Alternatively, configure them in an approved service manager or local `.env`
-  file. The backend reads `.env` from its working directory; do not distribute
-  development `.env` files or credentials.
+- Windows uses the native data folder by default. Explicit `MV_CATALOG_PATH`,
+  `MV_REPORT_DIR` and `MV_RUN_LOG_DIR` values override it, including values in a local
+  `.env` file. Linux uses the paths configured above. Environment variables last only
+  for the current terminal session; reapply custom values on restart or use an
+  approved service manager or local `.env` file. The backend reads `.env` from its
+  working directory; do not distribute development `.env` files or credentials.
+- Older Windows installations that used different paths retain their files there;
+  they are not moved automatically. Set all three storage variables to the previous
+  locations to continue using that history. Do not copy a live catalog; stop the app
+  before backing up or moving data.
 - Use one web-server process per catalog, without multiple workers or `--reload`.
   Keep storage local and non-synchronized. Never share a writable catalog between
   native Python and Docker, or between different installations.
@@ -603,7 +591,7 @@ sign-in is not authentication for access to this application.
 ## Technical Documentation
 
 Everything beyond the topics above lives in the [`technical-docs/`](technical-docs/README.md)
-folder: supported engines, checksum and LOB behavior, correctness hardening, full data
+folder: supported engines, row count and LOB behavior, correctness hardening, full data
 compare, reports and exports, architecture, Microsoft Entra ID setup, the web UI, and
 how to extend the application to a new database.
 

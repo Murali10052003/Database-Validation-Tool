@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlanResponse } from "../../api/types";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { buildReview, reviewCounts, rowVisible, scopeMatcher, setInclusion, targetOnlyTables, withOverride, type ReviewGroup, type ReviewRow, type ScopeState, type StatusFilter } from "./scopeReview";
+import { buildReview, reviewCounts, rowVisible, scopeMatcher, setInclusion, sortReviewRows, targetOnlyTables, withOverride, type ReviewGroup, type ReviewRow, type ScopeState, type StatusFilter, type TableSort } from "./scopeReview";
 import { parseObjects } from "./validationSelection";
 
 interface Props {
@@ -83,6 +83,7 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
   const [schemaFilter, setSchemaFilter] = useState("all");
+  const [sort, setSort] = useState<TableSort>("source-asc");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState<Set<string>>(new Set());
@@ -90,7 +91,7 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    setFilter("all"); setQuery(""); setSchemaFilter("all"); setLimits({}); setEditing(new Set());
+    setFilter("all"); setQuery(""); setSchemaFilter("all"); setSort("source-asc"); setLimits({}); setEditing(new Set());
     setOpen(new Set(plan.schema_matches.slice(0, plan.schema_matches.length <= 3 ? undefined : 1).map(match => match.source)));
   }, [plan]);
   useEffect(() => {
@@ -99,7 +100,7 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
   }, [showTargetOnly]);
 
   const filtering = filter !== "all" || query.trim() !== "";
-  const shown = useMemo(() => new Map(groups.map(group => [group.schema, schemaFilter !== "all" && schemaFilter !== group.schema ? [] : group.rows.filter(row => rowVisible(row, isIncluded(row.id), filter, query))])), [groups, schemaFilter, isIncluded, filter, query]);
+  const shown = useMemo(() => new Map(groups.map(group => [group.schema, schemaFilter !== "all" && schemaFilter !== group.schema ? [] : sortReviewRows(group.rows.filter(row => rowVisible(row, isIncluded(row.id), filter, query)), sort)])), [groups, schemaFilter, isIncluded, filter, query, sort]);
   const shownRows = useMemo(() => [...shown.values()].flat(), [shown]);
   const apply = (next: ScopeState) => { onScope(next.all, next.included.join(", ")); onExcluded(next.excluded.join(", ")); };
   const flag = (rows: ReviewRow[], checked: boolean) => apply(setInclusion(scope, rows.map(row => row.id), checked));
@@ -151,6 +152,10 @@ export function ObjectScopePanel({ plan, all, included, excluded, schemas, table
       <select className="input select rv-select" aria-label="Filter by schema" value={schemaFilter} onChange={event => setSchemaFilter(event.target.value)}>
         <option value="all">All schemas</option>
         {groups.map(group => <option key={group.schema} value={group.schema}>{group.schema}</option>)}
+      </select>
+      <select className="input select rv-select" aria-label="Sort tables" value={sort} onChange={event => setSort(event.target.value as TableSort)}>
+        <option value="source-asc">Source: A–Z</option><option value="source-desc">Source: Z–A</option>
+        <option value="target-asc">Target: A–Z</option><option value="target-desc">Target: Z–A</option>
       </select>
     </div>
 

@@ -98,6 +98,17 @@ test("counts and filters describe what needs attention", () => {
   assert.equal(model.rowVisible(row, true, "all", "payment"), false);
 });
 
+test("sorts table pairs by source or displayed target without mutating them", () => {
+  const rows = model.buildReview(plan, { HR: "hr" }, { "HR.EMPLOYEE": "hr.audit_log" })[0].rows;
+  const original = rows.map(row => row.id);
+  const names = sort => model.sortReviewRows(rows, sort).map(row => row.table);
+  assert.deepEqual(names("source-asc"), ["ACCOUNT", "CUSTOMER_ITEMS", "DEPARTMENT", "EMPLOYEE"]);
+  assert.deepEqual(names("source-desc"), ["EMPLOYEE", "DEPARTMENT", "CUSTOMER_ITEMS", "ACCOUNT"]);
+  assert.deepEqual(names("target-asc"), ["EMPLOYEE", "CUSTOMER_ITEMS", "DEPARTMENT", "ACCOUNT"]);
+  assert.deepEqual(names("target-desc"), ["DEPARTMENT", "CUSTOMER_ITEMS", "EMPLOYEE", "ACCOUNT"]);
+  assert.deepEqual(rows.map(row => row.id), original);
+});
+
 test("overrides replace case-insensitively without duplicating keys", () => {
   assert.deepEqual(model.withOverride({ "hr.t": "a.b" }, "HR.T", "a.c"), { "HR.T": "a.c" });
   assert.deepEqual(model.withOverride({ "hr.t": "a.b", x: "y" }, "HR.T", null), { x: "y" });

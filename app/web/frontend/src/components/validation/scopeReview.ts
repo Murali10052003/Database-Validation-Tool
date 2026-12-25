@@ -5,6 +5,7 @@ import type { PlanResponse } from "../../api/types";
 
 export type RowState = "matched" | "mapped" | "review" | "source-only";
 export type StatusFilter = "all" | "attention" | "matched" | "review" | "source-only" | "excluded";
+export type TableSort = "source-asc" | "source-desc" | "target-asc" | "target-desc";
 
 export interface ReviewRow {
   // SCHEMA.TABLE: the key used by included/excluded objects and by table overrides.
@@ -123,6 +124,19 @@ export function buildReview(plan: PlanResponse, schemas: Record<string, string>,
 export function targetOnlyTables(group: ReviewGroup): string[] {
   const suggested = new Set(group.rows.map(row => lower(row.suggestion?.target ?? "")));
   return group.unmapped.filter(table => !suggested.has(lower(table)));
+}
+
+export function sortReviewRows(rows: ReviewRow[], sort: TableSort): ReviewRow[] {
+  const targetSort = sort.startsWith("target");
+  const direction = sort.endsWith("desc") ? -1 : 1;
+  const name = (row: ReviewRow) => targetSort
+    ? (row.target ? row.target.slice(row.target.indexOf(".") + 1) : row.suggestion?.target || "")
+    : row.table;
+  return [...rows].sort((a, b) => {
+    const first = name(a), second = name(b);
+    if (!first || !second) return first ? -1 : second ? 1 : a.table.localeCompare(b.table);
+    return direction * first.localeCompare(second) || a.table.localeCompare(b.table);
+  });
 }
 
 /* ------------------------------------------------------------------ object scope */

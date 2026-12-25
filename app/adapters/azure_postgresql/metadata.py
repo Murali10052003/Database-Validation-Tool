@@ -26,6 +26,14 @@ from app.normalization.identifiers import normalize_identifier
 
 Fetch = Callable[[str, dict | None], Awaitable[QueryResult]]
 
+DATABASES_SQL = """
+    SELECT datname, has_database_privilege(datname, 'CONNECT')
+    FROM pg_database
+    WHERE NOT datistemplate AND datallowconn
+      AND datname NOT IN ('azure_maintenance', 'azure_sys')
+    ORDER BY datname
+"""
+
 SCHEMAS_SQL = """
     SELECT schema_name
     FROM information_schema.schemata
@@ -187,6 +195,10 @@ class PostgreSQLMetadataCollector:
     def __init__(self, fetch: Fetch, normalizer: TypeNormalizer) -> None:
         self._fetch = fetch
         self._normalizer = normalizer
+
+    async def get_databases(self) -> list[tuple[str, bool]]:
+        result = await self._fetch(DATABASES_SQL, None)
+        return [(row[0], bool(row[1])) for row in result.rows]
 
     async def get_schemas(self, names: list[str] | None = None) -> list[SchemaModel]:
         wanted = schema_name_filter(names)

@@ -22,7 +22,6 @@ const STAGES: Record<ValidationProfileName, string[]> = {
     "Sequences",
     "Views",
     "Aggregates",
-    "Checksums",
     "Referential integrity",
   ],
 };

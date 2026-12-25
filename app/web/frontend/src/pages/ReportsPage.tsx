@@ -8,8 +8,7 @@ import { RefreshIcon } from "../components/ui/icons";
 import { statusLabel, statusTone } from "../components/validation/runLogsModel";
 import { CANCELLED_REPORT_NOTE } from "../components/validation/runProgressModel";
 import {
-  filterReports, kindLabel, pageOfReports, passPercent, reportCounts, splitByKind, type ReportFilter,
-  type ReportKind,
+  filterReports, pageOfReports, passPercent, reportCounts, reportScope, type ReportFilter,
 } from "../components/validation/reportsListModel";
 import { formatDateTime, formatDuration } from "../utils/format";
 import { useToast } from "../state/ToastContext";
@@ -21,11 +20,6 @@ const FILTERS: { id: ReportFilter; label: string; tone: string }[] = [
   { id: "FAIL", label: "Failed", tone: "fail" },
   { id: "WARNING", label: "Warnings", tone: "warning" },
   { id: "PASS", label: "Passed", tone: "pass" },
-];
-
-const SECTIONS: { kind: ReportKind; description: string; empty: string }[] = [
-  { kind: "full_data", description: "Row-by-row comparison by primary key", empty: "No row-level data comparison reports yet." },
-  { kind: "standard", description: "Structure and data checks chosen from a profile", empty: "No standard validation reports yet." },
 ];
 
 export function ReportsPage() {
@@ -52,8 +46,7 @@ export function ReportsPage() {
   }, []);
 
   const counts = useMemo(() => reportCounts(reports), [reports]);
-  const groups = useMemo(() => splitByKind(filterReports(reports, filter, query)), [reports, filter, query]);
-  const totals = useMemo(() => splitByKind(reports), [reports]);
+  const rows = useMemo(() => filterReports(reports, filter, query), [reports, filter, query]);
 
   return (
     <>
@@ -77,36 +70,30 @@ export function ReportsPage() {
           <button type="button" className="rl-icon" title="Refresh reports" aria-label="Refresh reports" onClick={load}><RefreshIcon size={15} /></button>
         </div>
 
-        {SECTIONS.map((section) => (
-          <ReportsSection key={section.kind} kind={section.kind} description={section.description} empty={section.empty}
-            rows={groups[section.kind]} total={totals[section.kind].length} loading={loading} resetKey={`${filter}|${query}`} />
-        ))}
+        <ReportsTable rows={rows} total={reports.length} loading={loading} resetKey={`${filter}|${query}`} />
       </div>
     </>
   );
 }
 
-function ReportsSection({ kind, description, empty, rows, total, loading, resetKey }: {
-  kind: ReportKind; description: string; empty: string; rows: ReportListItem[]; total: number; loading: boolean; resetKey: string;
+function ReportsTable({ rows, total, loading, resetKey }: {
+  rows: ReportListItem[]; total: number; loading: boolean; resetKey: string;
 }) {
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
   const visible = pageOfReports(rows, page);
-  const withProfile = kind === "standard";
-  const title = kindLabel(kind);
 
   return (
-    <section className="rl-card" aria-label={title}>
+    <section className="rl-card" aria-label="Validation reports">
       <header className="rl-card__head">
-        <h2>{title}</h2>
+        <h2>Validation reports</h2>
         <span className="rl-card__meta">{loading ? "Loading…" : total === rows.length ? `${total.toLocaleString("en-US")} reports` : `${rows.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`}</span>
-        <span className="rp-desc">{description}</span>
       </header>
-      <div className="rl-scroll" tabIndex={0} role="region" aria-label={`${title} reports`}>
-        <table className={`rl-table rp-table${withProfile ? "" : " rp-table--narrow"}`}>
+      <div className="rl-scroll" tabIndex={0} role="region" aria-label="Validation reports">
+        <table className="rl-table rp-table">
           <thead>
             <tr>
-              <th>Status</th><th>Migration</th>{withProfile && <th>Profile</th>}<th>Checks passed</th><th>Failed</th><th>Warnings</th><th>Duration</th><th>Generated</th>
+              <th>Status</th><th>Migration</th><th>Profile</th><th>Checks passed</th><th>Failed</th><th>Warnings</th><th>Duration</th><th>Generated</th>
               <th><span className="rl-sr">Open</span></th>
             </tr>
           </thead>
@@ -120,7 +107,7 @@ function ReportsSection({ kind, description, empty, rows, total, loading, resetK
                     <Link className="rp-name" to={`/reports/${report.migration_id}`}>{report.migration_name}</Link>
                     <div className="rp-id">{report.migration_id}</div>
                   </td>
-                  {withProfile && <td>{statusLabel(report.profile)}</td>}
+                  <td>{reportScope(report, statusLabel(report.profile))}</td>
                   <td>
                     <div className="rp-bar" role="img" aria-label={`${percent}% passed`}><i style={{ width: `${percent}%` }} /></div>
                     <div className="rp-barlabel">{report.passed.toLocaleString("en-US")} of {report.total.toLocaleString("en-US")} · {percent}%</div>
@@ -135,7 +122,7 @@ function ReportsSection({ kind, description, empty, rows, total, loading, resetK
             })}
           </tbody>
         </table>
-        {!loading && !rows.length && <p className="rl-empty">{total ? "No reports match these filters." : empty}</p>}
+        {!loading && !rows.length && <p className="rl-empty">{total ? "No reports match these filters." : "No validation reports yet."}</p>}
       </div>
       {visible.pages > 1 && (
         <footer className="rl-pager">

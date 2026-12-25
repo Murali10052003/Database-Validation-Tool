@@ -67,8 +67,8 @@ def test_full_data_mode_refuses_selected_checks_at_the_engine_too():
 
 def test_a_standard_run_can_add_the_row_comparison_as_its_last_stage():
     stages = ValidationEngine.selected_stages(
-        ValidationProfile.CUSTOM, ["checksum", "row_count"], "standard", True)
-    assert stages == ["connectivity", "discovery", "row_count", "checksum", "full_data_compare"]
+        ValidationProfile.CUSTOM, ["aggregate", "row_count"], "standard", True)
+    assert stages == ["connectivity", "discovery", "row_count", "aggregate", "full_data_compare"]
     assert "full_data_compare" not in ValidationEngine.selected_stages(
         ValidationProfile.CUSTOM, ["row_count"], "standard", False)
     # the legacy mode already is the row comparison; the flag changes nothing there
@@ -323,7 +323,7 @@ async def test_a_standard_run_never_reaches_full_data_comparison(rig, monkeypatc
     assert all("full_compare" not in result for result in document["results"])
     # standard runs list what the FULL profile would add as "not selected", as always
     if profile == ValidationProfile.QUICK:
-        assert "checksum" in report.coverage.not_selected_stages
+        assert "aggregate" in report.coverage.not_selected_stages
 
 
 # -- output shape ----------------------------------------------------------------------------

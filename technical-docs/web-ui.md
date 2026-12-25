@@ -5,6 +5,8 @@ Dashboard, Run validation and Connections under *Workspace*, and Reports and Log
 under *Results*; there is no separate Settings page. It can be collapsed to an icon rail
 (remembered per browser), shows the current Run validation step or discovery percentage
 and the number of saved connections, and reports whether the API is reachable.
+Native dropdown menus follow the selected light or dark theme, using the theme's
+surface and text colors so options remain readable.
 
 Run validation is three step cards — **1 Connections**, **2 Discovery & scope**,
 **3 Review & validate** — with a tile per step showing its status (in progress,
@@ -24,6 +26,14 @@ engine. Workflow:
    and blue gradients respectively. Connection input fields show a single thin
    gradient border on focus (teal-to-cyan for source, blue-to-violet for target),
    without a second outline or outer glow, in both light and dark themes.
+   For an Azure PostgreSQL target, the **Database** field is hidden until the test
+   passes (the sign-in uses the saved connection's database, or `postgres`). It then
+   lists every database on the server (templates and Azure system databases left out;
+   databases the login can't connect to are disabled). The other target fields are
+   locked and **Continue to discovery** stays locked until a database is picked;
+   picking a different one tests the connection again. **Edit connection** unlocks the
+   fields. If a test fails because of the database, or the databases can't be listed,
+   the field appears as a text box instead.
    Passwords are never saved. The separate
    **Connections** page offers the same table with add, edit, rename and delete, plus
    a **Continue to Run validation** button.
@@ -47,9 +57,14 @@ engine. Workflow:
    selections are independent (for example `MIGRATION_TEST` to `migration_test`), and
    changing a selection discards the current discovery result.
    If no source tables are found (including when no source schemas are visible),
-   discovery reports an error and **Review & validate** remains locked. Selecting
-   **Continue to review** or the locked review tile explains why in a warning
-   dialog. Check the source schema selection and read permissions, then discover
+   discovery immediately opens an error dialog and **Review & validate** remains locked.
+   Other discovery failures, including unreadable or inaccessible schemas, also open
+   an error dialog after **Discover & match**. The dialog shows selected schemas and a
+   short next step. Empty-source errors use a concise summary; other failures show
+   the server error. Full error details remain in the activity log.
+   **Review schemas** returns to Discovery & scope without clearing the selection.
+   Selecting **Continue to review** or the locked review tile also explains why in a
+   warning dialog. Check the source schema selection and read permissions, then discover
    again. The API, saved-inventory plans, validation runs and estimates enforce
    the same gate.
    Tables with zero rows are valid discovery results; an empty target remains
@@ -70,6 +85,8 @@ engine. Workflow:
    schemas stay manageable:
    - Summary tiles count *Matched*, *Needs review*, *Source only*, *Target only* and
      *Excluded* tables; click a tile to filter (Target only opens a list).
+   - Sort table pairs within each source schema by source or displayed target name,
+     ascending or descending. Rows without a target appear last when sorting by target.
    - Each schema is a collapsible group with a tri-state checkbox, a status bar and
      25 rows at a time (**Show 25 more** / **Show all**). Search, status and schema
      filters narrow what is shown.
@@ -86,7 +103,8 @@ engine. Workflow:
    groups) including the optional **Full data comparison**, optionally press **Estimate time**
    (one estimate for every ticked check), set an optional migration name, and check the run summary and
    pre-flight checklist (connections, discovery, saved mapping, unmatched source tables,
-   selected checks).
+   selected checks). **Run** and **Resume** are unavailable while an estimate is running;
+   they become available again when it completes or fails.
 4. **Run validation** — confirm the run, then review categorized, filterable results
    with HTML, Excel, CSV (zip) and JSON download. The run continues in the background: the
    progress window can be minimized, and while a run is active (and for a minute after it ends) a
@@ -114,7 +132,8 @@ controls before deployment. Reports may contain sample values and error details;
 sanitized execution logs are not a replacement for report access controls.
 
 The JSON API is available under `/api` (`GET /api/health`, `GET /api/supported`,
-`POST /api/test-connection`, `POST /api/schemas` (lightweight schema-name listing for
+`POST /api/test-connection`, `POST /api/databases` (databases on an Azure PostgreSQL
+server), `POST /api/schemas` (lightweight schema-name listing for
 one connection), `POST /api/discover`, `POST /api/plan` (discover +
 auto-match; `GET /api/plan/progress/{id}` reports and `POST /api/plan/progress/{id}/cancel`
 stops a running one), `POST /api/validate`, `GET /api/reports/{migration_id}` (the report as the

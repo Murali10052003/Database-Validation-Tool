@@ -51,7 +51,6 @@ def live_report(request):
                     config.mapping.excluded_objects, config.mapping.type_overrides))
     config.mapping.schemas = {source_schema: f"mv_dt_{scenario}"}
     config.validation.profile = ValidationProfile.FULL
-    config.validation.data.chunk_size = 100
     config.validation.custom_validations = []
     loop = asyncio.SelectorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
     try:
@@ -94,14 +93,6 @@ def test_live_datatypes(live_report, case, record_property):
     if scenario == "shape" and path == "oracle_postgres":
         expected = ORACLE_SHAPE_STATUS.get(case.table, expected)
     assert values[0].status.value == expected, (table, values[0].model_dump())
-    for prefix in ("checksum",):
-        if scenario == "shape" and case.support != "unsupported":
-            continue
-        expected = "NOT_SUPPORTED" if case.support == "unsupported" else (
-            "PASS" if scenario == "good" else "FAIL")
-        results = find_result(report, prefix, table)
-        assert all(result.status.value == expected for result in results), (
-            table, prefix, [result.model_dump() for result in results])
     if case.aggregate and scenario != "shape":
         expected = "PASS" if scenario == "good" or case.aggregate_preserved else "FAIL"
         assert all(result.status.value == expected

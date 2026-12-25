@@ -309,7 +309,7 @@ export function nextActions(detail: FullCompareDetail, status: string): string[]
   if (detail.missing_in_target || detail.extra_in_target) out.push("Rows differ in presence: check the load, filters and deletes that ran on either side.");
   if (detail.changed) out.push("Changed rows: inspect the listed columns' types and normalisation, then compare them in a sample key.");
   if (detail.duplicate_source_keys || detail.duplicate_target_keys) out.push("Duplicate keys: check the primary/unique constraint on the target.");
-  if (status === "NOT_SUPPORTED") out.push("No usable key: add a primary or unique key, or use the checksum check.");
+  if (status === "NOT_SUPPORTED") out.push("No usable key: add a primary or unique key.");
   if (!out.length) out.push(status === "WARNING"
     ? "Review the notes: the comparison passed with caveats."
     : "No corrective action indicated by this check.");

@@ -56,7 +56,8 @@ class RunCoverage(BaseModel):
     excluded_objects: list[str] = Field(default_factory=list)
     schema_options: dict[str, bool] = Field(default_factory=dict)
     sample_limit: int | None = None
-    checksum_limit: int
+    # Only reports saved while checksum validation existed have a limit.
+    checksum_limit: int | None = None
     snapshot_consistent: bool = False
     # The user cancelled the run: the report holds only what was compared before it stopped.
     # Omitted from the JSON of runs that finished, so their reports stay exactly as they were.
@@ -73,6 +74,8 @@ class RunCoverage(BaseModel):
             data.pop("cancelled", None)
         if not data.get("include_row_comparison"):
             data.pop("include_row_comparison", None)
+        if data.get("checksum_limit") is None:
+            data.pop("checksum_limit", None)
         return data
 
 

@@ -3,6 +3,7 @@
 
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f4f6fb;
   --surface: #ffffff;
   --surface-2: #f7f9fc;
@@ -37,6 +38,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b1020;
   --surface: #141b33;
   --surface-2: #1a2244;
@@ -108,6 +110,17 @@ button,
 textarea {
   font-family: inherit;
   font-size: inherit;
+}
+
+select option,
+select optgroup {
+  background-color: var(--surface);
+  color: var(--text);
+}
+
+select option:disabled,
+select optgroup:disabled {
+  color: var(--muted);
 }
 
 ::-webkit-scrollbar {

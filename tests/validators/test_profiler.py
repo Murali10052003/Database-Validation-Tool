@@ -394,15 +394,11 @@ async def test_statement_count_with_the_real_oracle_accessor_before_and_after():
 # -- the other data queries are time-limited too --------------------------------------
 
 
-async def test_checksum_and_orphan_queries_report_a_timeout_as_an_error():
-    from app.validators.checksum import ChecksumValidator
+async def test_orphan_queries_report_a_timeout_as_an_error():
     from app.validators.referential_integrity import ReferentialIntegrityValidator
     from tests.validators.test_data_validators import DataMock, _col, _model
 
     class SlowSource(DataMock):
-        async def fetch_rows(self, *args, **kwargs):
-            raise QueryTimeoutError("Checksum fetch of HR.T exceeded 300s")
-
         async def count_orphans(self, *args, **kwargs):
             raise QueryTimeoutError("Orphan count of hr.t (FK) exceeded 300s")
 
@@ -417,8 +413,6 @@ async def test_checksum_and_orphan_queries_report_a_timeout_as_an_error():
     target = SlowSource(DatabaseType.AZURE_POSTGRESQL, [])
     ctx = _ctx(source, target, _model(DatabaseType.ORACLE, "HR", table),
                _model(DatabaseType.AZURE_POSTGRESQL, "hr", target_table))
-    (checksum,) = await ChecksumValidator().validate(ctx)
-    assert checksum.status == ValidationStatus.ERROR and "exceeded 300s" in checksum.error
     (orphans,) = await ReferentialIntegrityValidator().validate(ctx)
     assert orphans.status == ValidationStatus.ERROR and "exceeded 300s" in orphans.error
 

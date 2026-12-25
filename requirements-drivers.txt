@@ -1,8 +1,8 @@
 # Database drivers.
-# Phase 1 adapters: Oracle (source) and Azure PostgreSQL (target).
+# Drivers used by the supported database adapters.
 oracledb>=2.2
 psycopg[binary]>=3.1
+mysql-connector-python==9.4.0
 
-# Later-phase drivers (adapters are currently stubs and do not import these at load time):
-# mysql-connector-python>=8.4
+# Later-phase driver:
 # pyodbc>=5.1

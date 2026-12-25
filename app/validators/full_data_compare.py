@@ -654,7 +654,7 @@ class FullDataCompareValidator(Validator):
 
         key = resolve_key(table, map_column)
         if isinstance(key, KeyProblem):
-            return f"{key.detail}; add a primary key or a unique key, or use the checksum check"
+            return f"{key.detail}; add a primary key or a unique key"
         source_info = {i.name: i for i in
                        await ctx.source_adapter.get_column_type_info(schema, table.name)}
         target_info = {i.name: i for i in

@@ -10,7 +10,6 @@ import pytest
 from app.comparison.data_comparator import values_equal
 from app.core.config import MigrationConfig
 from app.core.enums import ValidationProfile
-from app.validators.checksum import _digest
 from tests.integration.datatype_fixtures.cases import CASES
 from tests.integration.datatype_fixtures.generate import artifacts, postgres_schema
 from tests.integration.test_end_to_end import find_result
@@ -85,11 +84,9 @@ def test_checked_in_sql_matches_generator():
     "unicode", "whitespace", "empty", "large_text", "large_binary", "leap_date",
     "dst_offsets", "timestamp_precision", "time_precision", "interval", "boolean",
     "uuid", "json_order"])
-def test_scalar_and_checksum_positive_and_mismatch(source, equivalent, different):
+def test_scalar_positive_and_mismatch(source, equivalent, different):
     assert values_equal(source, equivalent)
     assert not values_equal(source, different)
-    assert _digest([(1, source)]) == _digest([(1, equivalent)])
-    assert _digest([(1, source)]) != _digest([(1, different)])
 
 
 def test_swapped_values_preserve_aggregates_but_not_row_values():
@@ -108,13 +105,12 @@ def test_example_configuration(name, monkeypatch):
         monkeypatch.setenv(variable, "fixture-placeholder")
     config = MigrationConfig.from_yaml(path)
     assert config.validation.profile == ValidationProfile.FULL
-    assert config.validation.data.chunk_size == 100
     assert list(config.mapping.schemas.values()) == ["mv_dt_good"]
 
 
 def test_missing_live_result_is_not_a_pass():
-    with pytest.raises(AssertionError, match="No checksum result"):
-        find_result(SimpleNamespace(results=[]), "checksum", "dt_integer")
+    with pytest.raises(AssertionError, match="No aggregate result"):
+        find_result(SimpleNamespace(results=[]), "aggregate", "dt_integer")
 
 
 @pytest.mark.parametrize("scenario", ["good", "bad", "shape"])
@@ -124,7 +120,6 @@ def test_live_assertions_reject_false_passes(scenario):
     for prefix, suffix, source, target, status in (
         ("row_count", "", 4, 4, "PASS"),
         ("column", ".value", None, None, "FAIL" if scenario == "shape" else "PASS"),
-        ("checksum", "", None, None, "PASS" if scenario == "good" else "FAIL"),
         ("aggregate", ".value", None, None, "PASS" if scenario == "good" else "FAIL"),
     ):
         result = SimpleNamespace(check_id=f"{prefix}:mv_dt_source.dt_integer{suffix}",
@@ -137,7 +132,7 @@ def test_live_assertions_reject_false_passes(scenario):
         pass
     check_live_case((report, "postgres_postgres", scenario), case, record)
     selected = next(result for result in results if result.check_id.startswith(
-        "column:" if scenario == "shape" else "checksum:"))
+        "column:" if scenario == "shape" else "aggregate:"))
     selected.status.value = "FAIL" if scenario == "good" else "PASS"
     with pytest.raises(AssertionError):
         check_live_case((report, "postgres_postgres", scenario), case, record)

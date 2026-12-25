@@ -2,9 +2,7 @@
 
 .rl-stats--wide { padding: 0; }
 .rp-table { min-width: 1000px; }
-.rp-table--narrow { min-width: 860px; }
 .rp-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.rp-desc { margin-left: auto; color: var(--muted); font-size: 12.5px; }
 .rp-table td { overflow-wrap: normal; }
 .rp-table .rp-id { overflow-wrap: anywhere; max-width: 230px; }
 .rl-stats--wide .rl-stat { flex: 1 1 150px; padding: 12px 18px; border-radius: 12px; }

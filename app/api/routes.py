@@ -38,6 +38,8 @@ from app.reporting.xlsx_report import XLSX_MIME
 from app.schemas.api import (
     ConnectionCheck,
     ConnectionInput,
+    DatabaseListResponse,
+    DatabaseOption,
     DiscoverResponse,
     EstimateResponse,
     KeyCheckResponse,
@@ -168,6 +170,20 @@ def discover(
         schemas=summaries,
         table_count=sum(s.tables for s in summaries),
     )
+
+
+@router.post("/databases", response_model=DatabaseListResponse)
+def list_databases(request: ConnectionInput) -> DatabaseListResponse:
+    """Databases on the server this connection signs in to (Azure PostgreSQL)."""
+    try:
+        databases = _run(_discovery_service.list_databases(request.to_config()))
+    except MigrationValidatorError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # driver / connectivity failures
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return DatabaseListResponse(databases=[
+        DatabaseOption(name=name, can_connect=can_connect) for name, can_connect in databases
+    ])
 
 
 @router.post("/schemas", response_model=SchemaListResponse)

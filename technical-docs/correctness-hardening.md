@@ -12,13 +12,13 @@ The web UI now submits validation as a background job and polls its run ID. Afte
 acceptance, closing the browser does not stop validation while the backend remains
 running. Reopen **Logs > Run logs** to view progress and the final report. One
 background job is accepted at a time. Backend restarts interrupt jobs; there is no
-automatic resume, retry, row grouping, or checksum behavior change. Run a single
+automatic resume, retry, or row grouping. Run a single
 web-server process per catalog. See
 [background validation](../documentation/desktop-persistence-and-reruns.md#background-validation-in-simple-terms)
 for credentials, shutdown behavior, and API details.
 
-The correctness hardening changes make scalar comparison exact, replace ambiguous
-checksum serialization, preserve numeric declarations, and prevent unsupported
+The correctness hardening changes make scalar comparison exact, preserve numeric
+declarations, and prevent unsupported
 types or incomplete runs from receiving an unqualified PASS. See
 [comparison policies and remaining limits](../documentation/correctness.md).
 Existing saved reports are not recalculated; rerun validation to apply these changes.
@@ -38,7 +38,7 @@ they skip key columns), no longer because of the profile name.
 Every data query has a time limit (`validation.data.timeout_seconds`, default 300 s, `0`
 disables it), enforced by the database driver so the query is actually stopped (Oracle
 `call_timeout`, PostgreSQL `statement_timeout`, SQL Server query timeout, MySQL
-`max_execution_time`). This covers the profile scans, checksum fetches and orphan counts.
+`max_execution_time`). This covers the profile scans and orphan counts.
 When the single scan times out it degrades in steps and always says what is exact:
 
 1. **Exact, by key range.** If the table has a single numeric primary key, the scan is
