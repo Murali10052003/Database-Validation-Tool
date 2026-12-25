@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import type {
   ConnectionInput,
+  DatabaseOption,
   EstimateResponse,
   KeyCheckTable,
   MigrationRequest,
@@ -21,7 +22,7 @@ import { SOURCE_DB_TYPES, TARGET_DB_TYPES } from "../data/dbTypes";
 import { connectionsLoaded, useSavedConnections, type SavedConnection } from "../data/savedConnections";
 import { SavedConnectionsPanel, canBeTarget } from "../components/validation/SavedConnectionsPanel";
 import { connectionEngineNames, matchesConnection } from "../components/validation/savedConnectionModel";
-import { hasSourceTables, isEmptySourceDiscoveryError, isOwnAddress, linkSearch, parseLink, pickDecision, runBadge, stepTone, stepUnlocked, unmatchedSourceTables, workflowStage, type Side, type StepId, type StepTone } from "../components/validation/workflowModel";
+import { hasSourceTables, isEmptySourceDiscoveryError, isOwnAddress, linkSearch, parseLink, pickDecision, runBadge, stepTone, stepUnlocked, unmatchedSourceTables, workflowStage, serverKey, awaitingDatabase, type Side, type StepId, type StepTone } from "../components/validation/workflowModel";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { ConfirmDialog, type ConfirmContent } from "../components/ui/ConfirmDialog";
@@ -96,6 +97,9 @@ export function RunValidationPage() {
   const [sourceLoad, setSourceLoad] = useState<{ conn: SavedConnection; nonce: number } | null>(null);
   const [targetLoad, setTargetLoad] = useState<{ conn: SavedConnection; nonce: number } | null>(null);
   const [checks, setChecks] = useState<Partial<TestConnectionResponse>>({});
+  // Databases of the tested target server, shown only while the form still points at that server.
+  const [databaseList, setDatabaseList] = useState<{ server: string; databases: DatabaseOption[]; picked?: string } | null>(null);
+  const retestTarget = useRef(false);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [emptySourceDiscovery, setEmptySourceDiscovery] = useState(false);
   const discoverySections = useRef<HTMLFieldSetElement>(null);
@@ -118,7 +122,6 @@ export function RunValidationPage() {
   const [rowComparison, setRowComparison] = useState(false);
   const fullData = rowComparison;
   const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
-  const [estimating, setEstimating] = useState(false);
   const [estimateError, setEstimateError] = useState("");
   const [name, setName] = useState("Ad-hoc migration");
   const [included, setIncluded] = useState("");
@@ -131,7 +134,7 @@ export function RunValidationPage() {
   const [sourceAvailable, setSourceAvailable] = useState<string[] | null>(null);
   const [targetAvailable, setTargetAvailable] = useState<string[] | null>(null);
   const [step, setStep] = useState<StepId>("connections");
-  const { progress, report, runId, runEndState, runFullData, cancelling, start: startRun_, openResults, askCancel, setResume } = useActiveRun();
+  const { progress, report, runId, runEndState, runFullData, cancelling, estimating, estimateValidation, start: startRun_, openResults, askCancel, setResume } = useActiveRun();
   const [workers, setWorkers] = useState<WorkerSettings>(DEFAULT_WORKER_SETTINGS);
 
   const [busy, setBusy] = useState<null | "test-source" | "test-target" | "schemas-source" | "schemas-target" | "discover" | "mapping" | "validate">(null);
@@ -186,9 +189,26 @@ export function RunValidationPage() {
   });
 
   const mappingPayload = () => ({schemas: schemaMap, tables: tableMap, columns: columnMap, type_overrides: typeOverrides, included_objects: allObjects ? [] : parseObjects(included), excluded_objects: parseObjects(excluded)});
-  const reportEmptySource = () => {
+  const showDiscoveryError = (message: string, emptySource = false) => setConfirm({
+    tone: "danger",
+    title: emptySource ? "No source tables found" : "Discovery failed",
+    lead: emptySource
+      ? "The selected source schemas may be empty or unreadable."
+      : undefined,
+    body: <>
+      {!emptySource && <p>{message}</p>}
+      <dl>
+        <dt>Source schemas</dt><dd>{sourceSchemas.join(", ") || "Not selected"}</dd>
+        <dt>Target schemas</dt><dd>{targetSchemas.join(", ") || "Not selected"}</dd>
+      </dl>
+      <p>Choose readable schemas or ask your database administrator for read access, then retry.</p>
+    </>,
+    actions: [{ label: "Review schemas", variant: "primary", onClick: () => setStep("discovery") }],
+  });
+  const reportEmptySource = (message = `${EMPTY_SOURCE_TITLE}. ${EMPTY_SOURCE_GUIDANCE}`) => {
     setEmptySourceDiscovery(true);
-    log("warning", "discover", EMPTY_SOURCE_TITLE);
+    showDiscoveryError(message, true);
+    log("error", "discover", message);
   };
   const loadPlan = (data: PlanResponse, payload?: MigrationRequest) => {
     if (!hasSourceTables(data)) {
@@ -243,14 +263,24 @@ export function RunValidationPage() {
     }
   }
 
-  const testConnection = (side: "source" | "target") =>
+  // interactive = false re-tests with the account already signed in (no sign-in popup).
+  const testConnection = (side: "source" | "target", interactive = true) =>
     run(`test-${side}`, async () => {
       const connection = side === "source" ? source : target;
       setChecks(current => ({ ...current, [side]: undefined }));
       if (!connection.host || !connection.username) throw new Error("Enter the database host and username before testing.");
       try {
-        const authorized = await authorizeConnection(connection, true);
+        const authorized = await authorizeConnection(connection, interactive);
         const result = await api.testSingleConnection(authorized);
+        // Listed before the result is applied, so Continue never unlocks ahead of the dropdown.
+        if (side === "target" && result.success && connection.type === "azure_postgresql" && databaseList?.server !== serverKey(connection)) {
+          try {
+            const { databases } = await api.listDatabases(authorized);
+            setDatabaseList({ server: serverKey(connection), databases });
+          } catch (error) {
+            push(`Connected, but the databases couldn't be listed: ${error instanceof Error ? error.message : error}`, "warning");
+          }
+        }
         setChecks(current => ({ ...current, [side]: result }));
         push(`${side === "source" ? "Source" : "Target"} connection test complete`, result.success ? "success" : "error");
         log(result.success ? "success" : "warning", "connect", `${side}: ${result.success ? "OK" : "FAIL"}`);
@@ -262,8 +292,30 @@ export function RunValidationPage() {
       }
     }).catch(() => {});
 
+  // A database picked from the dropdown is a new connection: test it straight away.
+  useEffect(() => {
+    if (!retestTarget.current) return;
+    retestTarget.current = false;
+    void testConnection("target", false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  const pickTargetDatabase = (name: string) => {
+    setDatabaseList(list => list && { ...list, picked: name });
+    // The same database is already tested; another one is a new connection to test.
+    retestTarget.current = name !== target.database;
+  };
+
+  // Unlocks the target fields again; the next test lists the databases afresh.
+  const editTarget = () => {
+    setDatabaseList(null);
+    setChecks(current => ({ ...current, target: undefined }));
+    invalidate();
+  };
+
   const disconnectAccount = (side: "source" | "target") => {
     forgetAccount(side === "source" ? source : target);
+    if (side === "target") setDatabaseList(null);
     setChecks(current => ({ ...current, [side]: undefined }));
     invalidate();
   };
@@ -306,9 +358,10 @@ export function RunValidationPage() {
           return;
         }
         if (err instanceof ApiError && isEmptySourceDiscoveryError(err)) {
-          reportEmptySource();
+          reportEmptySource(err.message);
           return;
         }
+        showDiscoveryError(err instanceof Error ? err.message : String(err));
         throw err;
       } finally {
         active = false;
@@ -332,14 +385,13 @@ export function RunValidationPage() {
   useEffect(() => { setEstimate(null); setEstimateError(""); setAllowUnindexed([]); }, [rowComparison, selectedChecks, plan, schemaMap, tableMap, included, excluded, allObjects, workers, sourceSchemas, targetSchemas]);
 
   const estimateRun = async () => {
-    setEstimating(true);
     setEstimateError("");
     try {
-      setEstimate(await api.estimateValidation({ name: name.trim() || "Ad-hoc migration", ...basePayload(), ...runFields(rowComparison, profile, selectedChecks, workers), mapping: runMapping() }));
+      setEstimate(await estimateValidation({ name: name.trim() || "Ad-hoc migration", ...basePayload(), ...runFields(rowComparison, profile, selectedChecks, workers), mapping: runMapping() }));
     } catch (err) {
       setEstimate(null);
       setEstimateError(err instanceof ApiError ? err.message : "The estimate could not be computed.");
-    } finally { setEstimating(false); }
+    }
   };
 
   const runPayload = (allow: string[] = allowUnindexed) => ({
@@ -379,7 +431,9 @@ export function RunValidationPage() {
     return launch(true, (executionId) => api.resumeRun(previous, payload, executionId), { runId: previous, state: runEndState });
   };
 
-  const connected = !!checks.source?.success && !!checks.target?.success;
+  const needsDatabase = !!checks.target?.success && awaitingDatabase(databaseList, target);
+  const connected = !!checks.source?.success && !!checks.target?.success && !needsDatabase;
+  const onlyDatabaseMissing = needsDatabase && !!checks.source?.success;
   const discovered = hasSourceTables(plan);
   const canDiscover = connected && scopeReady(sourceSchemas, targetSchemas);
   const hasObjects = allObjects || parseObjects(included).length > 0;
@@ -387,8 +441,8 @@ export function RunValidationPage() {
   const pairBlocked = fullData && !fullDataPairSupported(source.type, target.type);
   // Changing the connections to an unsupported pair switches the full data comparison off.
   useEffect(() => { if (pairBlocked) setRowComparison(false); }, [pairBlocked]);
-  const canValidate = connected && discovered && hasMappedSchemas && hasObjects && selectionIsValid(fullData, selectedChecks.length) && !pairBlocked && !busy && !progress.running;
-  const canResume = canResumeRun({ fullData: runFullData, runId, running: progress.running, runState: runEndState }) && connected && discovered && !busy && fullDataPairSupported(source.type, target.type);
+  const canValidate = connected && discovered && hasMappedSchemas && hasObjects && selectionIsValid(fullData, selectedChecks.length) && !pairBlocked && !busy && !progress.running && !estimating;
+  const canResume = canResumeRun({ fullData: runFullData, runId, running: progress.running, runState: runEndState }) && connected && discovered && !busy && !estimating && fullDataPairSupported(source.type, target.type);
   // The shared progress window offers Resume only while this page, which holds the passwords, is open.
   const resumeRef = useRef(resumeInterrupted);
   resumeRef.current = resumeInterrupted;
@@ -550,6 +604,7 @@ export function RunValidationPage() {
         body: <p>{EMPTY_SOURCE_GUIDANCE}</p>,
         actions: [{ label: "Back to discovery", variant: "primary", onClick: () => setStep("discovery") }],
       });
+      if (stage === 1 && onlyDatabaseMissing) return push("Select a target database to continue.", "warning");
       if (stage === 1) return setConfirm({
         tone: "warning", title: "Test both connections first", lead: "Discovery reads from both databases, so both connections need to pass a test.",
         body: <ul>{(["source", "target"] as const).map(side => <li key={side}>{checks[side]?.success ? <CircleCheck size={16} className="text-success" /> : <CircleDashed size={16} className="text-warning" />}{side === "source" ? "Source" : "Target"} · {describeConnection(side === "source" ? source : target)} — {sideStatus(side)}</li>)}</ul>,
@@ -625,7 +680,7 @@ export function RunValidationPage() {
   };
 
   const statusLine: Record<number, [string, string]> = {
-    1: ["Step 1 of 3 · Connections", `${connStatus} · both must pass to continue`],
+    1: ["Step 1 of 3 · Connections", onlyDatabaseMissing ? "Select a target database to continue" : `${connStatus} · both must pass to continue`],
     2: ["Step 2 of 3 · Discovery & scope", reviewBlockedByEmptySource ? "No source tables found · Review & validate locked" : canDiscover ? `${schemaScopeLabel(sourceSchemas)} → ${schemaScopeLabel(targetSchemas)} · discovery not started` : "Select source and target schemas, then run discovery"],
     3: [`Discovering objects… ${percent}%`, "Continue to review when discovery finishes"],
     4: ["Discovery complete · unsaved mapping changes", "Changes are saved when you continue to review"],
@@ -667,13 +722,13 @@ export function RunValidationPage() {
           <StepCard id="connections" current={step} number={1} icon={Plug} title="Connections" tone={tile("connections").tone} label={tile("connections").label}
             description="Choose saved connections or enter the details for the source and target, then test both."
             footer={<>
-              <span className="step-card__hint">{stage === 1 ? <><Lock size={15} />Test both connections to unlock discovery</> : <><CircleCheck size={15} />Connections verified</>}</span>
+              <span className="step-card__hint">{stage === 1 ? <><Lock size={15} />{onlyDatabaseMissing ? "Select a target database to unlock discovery" : "Test both connections to unlock discovery"}</> : <><CircleCheck size={15} />Connections verified</>}</span>
               <Button variant="primary" icon={<ArrowRight size={16} />} aria-disabled={stage === 1 || undefined} onClick={() => { if (stage === 1) setGateTried(true); goTo("discovery"); }}>Continue to discovery</Button>
             </>}>
             {notices.map(notice => <Banner key={notice.id} tone={notice.tone} title={notice.title} text={notice.text} onDismiss={() => setNotices(list => list.filter(item => item.id !== notice.id))} />)}
             {stage >= 2
               ? <Banner tone="success" title="Both connections passed" text="Changing a connection after discovery clears the discovered objects and mappings." />
-              : gateTried && <Banner tone="warning"
+              : gateTried && !onlyDatabaseMissing && <Banner tone="warning"
                   title={missingSides.length ? `Choose a ${missingSides.join(" and ")} connection` : untestedSides.length === 2 ? "Source and target haven't been tested" : `${untestedSides[0] === "source" ? "Source" : "Target"} connection hasn't passed a test`}
                   text={untestedSides.some(side => checks[side] && !checks[side]?.success) ? `${untestedSides.filter(side => checks[side] && !checks[side]?.success).map(side => `${side === "source" ? "Source" : "Target"}: ${checks[side]?.error || "test failed"}`).join(" · ")}` : "Both connections must pass a test before Step 2 unlocks."}
                   actions={<>
@@ -726,7 +781,7 @@ export function RunValidationPage() {
                 <fieldset disabled={!!busy || connectionsLocked} className="workflow-fields">
                   <div className="grid-2 connection-editors">
                     <ConnectionForm key={`source-${sourceReset}`} title="Source" dbTypes={SOURCE_DB_TYPES} check={checks.source ?? null} onChange={onSource} load={sourceLoad} onTest={() => testConnection("source")} testing={busy === "test-source"} signedInAs={signedInAccount(source)} onDisconnect={() => disconnectAccount("source")} />
-                    <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} />
+                    <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} databases={databaseList && databaseList.server === serverKey(target) ? databaseList.databases : undefined} pickedDatabase={databaseList?.picked} onDatabasePicked={pickTargetDatabase} onEdit={editTarget} />
                   </div>
                 </fieldset>
               </div>
@@ -861,7 +916,7 @@ export function RunValidationPage() {
             {progress.running && runId && <Button variant="danger" size="sm" icon={<X size={15} />} disabled={cancelling} onClick={askCancel}>{cancelling ? "Cancelling…" : CANCEL_RUN_LABEL}</Button>}
             {canResume && <Button variant="secondary" icon={<PlayIcon size={16} />} onClick={() => void resumeInterrupted()}>{RESUME_LABEL}</Button>}
             {step === "discovery" && <Button variant={reviewBlockedByEmptySource ? "secondary" : "primary"} icon={<ArrowRight size={16} />} loading={busy === "mapping"} aria-disabled={!runReady && !reviewBlockedByEmptySource || undefined} aria-haspopup={reviewBlockedByEmptySource ? "dialog" : undefined} onClick={() => goTo("review")}>Continue to review</Button>}
-            {step === "review" && runReady && <Button variant="primary" className="run-button" icon={<PlayIcon size={16} />} loading={busy === "validate"} disabled={!!busy || progress.running || pairBlocked} title={pairBlocked ? "The full data comparison only supports an Oracle source and a PostgreSQL target" : undefined} onClick={startRun}>Run</Button>}
+            {step === "review" && runReady && <Button variant="primary" className="run-button" icon={<PlayIcon size={16} />} loading={busy === "validate"} disabled={!!busy || progress.running || pairBlocked || estimating} title={estimating ? "Wait for the estimate to finish" : pairBlocked ? "The full data comparison only supports an Oracle source and a PostgreSQL target" : undefined} onClick={startRun}>Run</Button>}
           </div>
         </footer>
       </div>

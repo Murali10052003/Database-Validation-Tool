@@ -29,7 +29,6 @@ export const VALIDATION_CHECKS: { id: ValidationCheck; label: string }[] = [
   { id: "partitions", label: "Partitions" },
   { id: "row_count", label: "Row counts" },
   { id: "aggregate", label: "Aggregates" },
-  { id: "checksum", label: "Checksums" },
 ];
 
 // The checks are shown in two groups: the structure of the databases, and the data in them.
@@ -37,7 +36,7 @@ export const VALIDATION_CHECKS: { id: ValidationCheck; label: string }[] = [
 // handled by its own switch (see ProfileSelector).
 export const CHECK_GROUPS: { title: string; ids: ValidationCheck[] }[] = [
   { title: "Structure", ids: ["schema", "constraints", "indexes", "sequences", "views", "routines", "triggers", "partitions"] },
-  { title: "Data", ids: ["row_count", "aggregate", "checksum"] },
+  { title: "Data", ids: ["row_count", "aggregate"] },
 ];
 
 export const FULL_DATA_CHECK_LABEL = "Full data comparison";

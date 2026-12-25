@@ -26,7 +26,8 @@ export function EstimateSection({ estimate, estimating, estimateError, canEstima
           <h3>Estimate</h3>
           <Button variant="secondary" size="sm" icon={<Gauge size={15} />} loading={estimating} disabled={!canEstimate || estimating} onClick={onEstimate}>{estimate ? "Re-estimate" : "Estimate time"}</Button>
         </div>
-        {!estimate && !estimateError && <p className="field__hint">Estimates how long every check selected above will take. It reads table statistics and, if the full data comparison is selected and no earlier run was measured, streams the largest table for a few seconds. You can start the run without it.</p>}
+        {estimating && <p role="status" className="field__hint">Estimating time. Wait for the estimate to finish before starting validation.</p>}
+        {!estimating && !estimate && !estimateError && <p className="field__hint">Estimates how long every check selected above will take. It reads table statistics and, if the full data comparison is selected and no earlier run was measured, streams the largest table for a few seconds. You can start the run without it.</p>}
         {estimateError && <p role="alert" className="full-data__error"><CircleAlert size={15} aria-hidden="true" /> {estimateError}</p>}
         {estimate && <EstimatePanel estimate={estimate} allowed={allowedTables} onAllow={onAllowTable} />}
       </div>

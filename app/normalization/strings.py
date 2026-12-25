@@ -1,4 +1,4 @@
-"""Canonical string serialization helpers (used by data checksums later)."""
+"""Canonical string serialization helpers."""
 
 from __future__ import annotations
 

@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.adapters.azure_postgresql.adapter import AzurePostgreSQLAdapter
 from app.adapters.oracle.metadata import OracleMetadataCollector
 from app.adapters.oracle.type_mapping import get_normalizer as ora_normalizer
 from app.api import routes
@@ -144,7 +145,7 @@ async def test_scoped_discovery_query_counts_against_unscoped_baseline():
     (["schema", "row_count", "custom_query"], False),
     (["aggregate"], True),  # aggregates skip key columns, which needs constraints
     (["schema", "constraints"], True),
-    (["row_count", "checksum"], True),
+    (["row_count", "aggregate"], True),
     (["views"], True),
 ])
 def test_needs_structural(checks, expected):
@@ -311,6 +312,27 @@ async def test_schema_listing_endpoint_is_lightweight(client, monkeypatch):
     assert response.status_code == 200, response.text
     assert response.json() == {"database_type": "oracle", "version": "19c",
                                "schemas": ["HR", "SALES"]}
+
+
+async def test_database_listing_endpoint_returns_every_database(client, monkeypatch):
+    queries = []
+
+    async def fetch(self, sql, parameters=None):
+        queries.append(sql)
+        return QueryResult(columns=["datname", "can_connect"],
+                           rows=[("finance", True), ("hr", False)])
+
+    monkeypatch.setattr(AzurePostgreSQLAdapter, "connect", AsyncMock())
+    monkeypatch.setattr(AzurePostgreSQLAdapter, "_fetch", fetch)
+    response = await client.post("/api/databases", json=TARGET)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"databases": [{"name": "finance", "can_connect": True},
+                                             {"name": "hr", "can_connect": False}]}
+    assert "pg_database" in queries[0]
+
+    refused = await client.post("/api/databases", json=SOURCE)
+    assert refused.status_code == 400
+    assert "not supported" in refused.json()["detail"]
 
 
 # -- validation honours the saved scope --------------------------------------------

@@ -69,6 +69,25 @@ export function pickDecision(
   return { action: "set" };
 }
 
+// Which server and login a list of databases belongs to: everything that changes what the login
+// can see, but not the chosen database (or the password).
+export function serverKey(connection: {
+  type?: string; host?: string; port?: number | null; username?: string; auth_method?: string;
+  entra_mode?: string; entra_client_id?: string; entra_tenant_id?: string; ssl?: boolean;
+}): string {
+  return JSON.stringify([connection.type, connection.host, connection.port, connection.username,
+    connection.auth_method, connection.entra_mode, connection.entra_client_id,
+    connection.entra_tenant_id, connection.ssl]);
+}
+
+// The server's databases are listed and the user has not picked the one the connection uses.
+export function awaitingDatabase(
+  list: { server: string; picked?: string } | null,
+  connection: Parameters<typeof serverKey>[0] & { database?: string | null },
+): boolean {
+  return list?.server === serverKey(connection) && list.picked !== connection.database;
+}
+
 // Links carry saved connection ids and the step only: never passwords, hosts or usernames.
 export function linkSearch(source: string | null, target: string | null, step: StepId): string {
   const params = new URLSearchParams();

@@ -22,5 +22,3 @@ mapping:
     MV_DT_SOURCE: mv_dt_good
 validation:
   profile: full
-  data:
-    chunk_size: 100

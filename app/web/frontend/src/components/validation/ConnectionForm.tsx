@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { AuthMethod, ConnectionCheck, ConnectionInput } from "../../api/types";
+import type { AuthMethod, ConnectionCheck, ConnectionInput, DatabaseOption } from "../../api/types";
 import { FIELD_DEFS, findDbType, type DbTypeDef, type FieldName } from "../../data/dbTypes";
 import { saveConnection, type SavedConnection } from "../../data/savedConnections";
 import { useToast } from "../../state/ToastContext";
@@ -8,7 +8,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { BookmarkIcon, DatabaseIcon } from "../ui/icons";
 import { connectionEngineNames } from "./savedConnectionModel";
-import { entraRedirectUri, forgetAccount, prepareEntra, supportsEntraSignIn } from "../../auth/entra";
+import { carryAccount, entraRedirectUri, forgetAccount, prepareEntra, supportsEntraSignIn } from "../../auth/entra";
 
 type Values = Partial<Record<FieldName | "entra_mode" | "entra_client_id" | "entra_tenant_id", string | boolean>>;
 
@@ -67,9 +67,14 @@ interface ConnectionFormProps {
   testing?: boolean;
   signedInAs?: string;
   onDisconnect?: () => void;
+  // Databases on the tested server: the Database field becomes a dropdown of them.
+  databases?: DatabaseOption[];
+  pickedDatabase?: string;
+  onDatabasePicked?: (name: string) => void;
+  onEdit?: () => void;
 }
 
-export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved, metadataOnly = false, savedLabel, editingId, onTest, testing, signedInAs, onDisconnect }: ConnectionFormProps) {
+export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved, metadataOnly = false, savedLabel, editingId, onTest, testing, signedInAs, onDisconnect, databases, pickedDatabase, onDatabasePicked, onEdit }: ConnectionFormProps) {
   const { push } = useToast();
   const [typeValue, setTypeValue] = useState(dbTypes[0].value);
   const def = useMemo(() => findDbType(dbTypes, typeValue), [dbTypes, typeValue]);
@@ -106,9 +111,29 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
   }, [def, values, metadataOnly]);
 
   const usesEntra = values.auth_method === "entra";
+  // Connected to a server with a database list: only the database can be changed.
+  const locked = !!databases && (!!check?.success || !!testing);
+  // On the PostgreSQL target (the side that picks databases) the field appears only once
+  // connected. It also appears, as a text box, when a failed test names the database, so a
+  // wrong saved one can be corrected.
+  const picksDatabase = !!onDatabasePicked && def.value === "azure_postgresql";
+  const [typeDatabase, setTypeDatabase] = useState(false);
+  useEffect(() => {
+    if (!check) return;
+    if (check.success) setTypeDatabase(!databases);
+    else if (/database/i.test(check.error ?? "")) setTypeDatabase(true);
+  }, [check, databases]);
 
   const setField = (name: keyof Values, value: string | boolean) =>
     setValues((v) => ({ ...v, [name]: value }));
+
+  function pickDatabase(database: string) {
+    onDatabasePicked?.(database);
+    if (String(values.database ?? "").trim() === database) return;
+    const next = { ...values, database };
+    carryAccount(build(def, values), build(def, next));
+    setValues(next);
+  }
 
   function applySaved(sc: SavedConnection) {
     const next: Values = {
@@ -197,6 +222,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
             className="input select"
             aria-label={`${title} database engine`}
             value={typeValue}
+            disabled={locked}
             onChange={(e) => setTypeValue(e.target.value as DbTypeDef["value"])}
           >
             {dbTypes.map((d) => (
@@ -212,6 +238,8 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
             const fdef = FIELD_DEFS[name];
             if (!fdef || name === "ssl") return null;
             if (name === "password" && (usesEntra || metadataOnly)) return null;
+            // Shown below the sign-in fields once connected.
+            if (name === "database" && picksDatabase) return null;
 
             if (fdef.type === "checkbox") {
               return (
@@ -219,6 +247,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
                   <input
                     type="checkbox"
                     checked={values.ssl === true}
+                    disabled={locked}
                     onChange={(e) => setField(name, e.target.checked)}
                   />
                   <span className="checkbox__body">
@@ -235,6 +264,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
                   <select
                     className="input select"
                     value={String(values[name] ?? "")}
+                    disabled={locked}
                     onChange={(e) => setField(name, e.target.value)}
                   >
                     {fdef.options!.map(([v, text]) => (
@@ -255,6 +285,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
                   type={fdef.type}
                   placeholder={fdef.placeholder}
                   value={String(values[name] ?? "")}
+                  disabled={locked}
                   onChange={(e) => setField(name, e.target.value)}
                 />
               </label>
@@ -266,7 +297,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
           <>
           <label className="field">
             <span className="field__label">Entra credential source</span>
-            <select className="input select" value={String(values.entra_mode || "browser")}
+            <select className="input select" value={String(values.entra_mode || "browser")} disabled={locked}
               onChange={event => setField("entra_mode", event.target.value)}>
               <option value="browser">Browser sign-in</option>
               <option value="local">Local developer credentials</option>
@@ -276,13 +307,13 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
             <div className="conn-grid">
               <label className="field">
                 <span className="field__label">Application (client) ID</span>
-                <input className="input" type="text" autoComplete="off" spellCheck={false}
+                <input className="input" type="text" autoComplete="off" spellCheck={false} disabled={locked}
                   value={String(values.entra_client_id || "")}
                   onChange={event => setField("entra_client_id", event.target.value)} />
               </label>
               <label className="field">
                 <span className="field__label">Directory (tenant) ID</span>
-                <input className="input" type="text" autoComplete="off" spellCheck={false}
+                <input className="input" type="text" autoComplete="off" spellCheck={false} disabled={locked}
                   value={String(values.entra_tenant_id || "")}
                   onChange={event => setField("entra_tenant_id", event.target.value)} />
               </label>
@@ -296,8 +327,32 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
           </>
         )}
 
+        {picksDatabase && (databases || typeDatabase) && (
+          <div className="conn-grid">
+            <label className="field conn-grid__full">
+              <span className="field__label">{FIELD_DEFS.database.label}</span>
+              {databases ? (
+                <select className="input select" aria-label={`${title} database`} disabled={testing}
+                  value={pickedDatabase === String(values.database ?? "").trim() ? pickedDatabase : ""}
+                  onChange={(e) => pickDatabase(e.target.value)}>
+                  <option value="" disabled>Select a database…</option>
+                  {databases.map(d => (
+                    <option key={d.name} value={d.name} disabled={!d.can_connect}>
+                      {d.name}{d.can_connect ? "" : " (no access)"}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input className="input" type="text" placeholder={FIELD_DEFS.database.placeholder}
+                  value={String(values.database ?? "")} onChange={(e) => setField("database", e.target.value)} />
+              )}
+            </label>
+          </div>
+        )}
+
         <div className="conn-save">
-          {onTest && <Button variant="secondary" icon={<DatabaseIcon size={14} />} loading={testing} onClick={onTest}>Test {title.toLowerCase()} connection</Button>}
+          {onTest && <Button variant="secondary" icon={<DatabaseIcon size={14} />} loading={testing} disabled={locked} onClick={onTest}>Test {title.toLowerCase()} connection</Button>}
+          {locked && !testing && onEdit && <Button variant="secondary" onClick={onEdit}>Edit connection</Button>}
           <button type="button" className="conn-save__btn" onClick={() => {
             if (metadataOnly) handleSave();
             else { setDisplayName(connectionEngineNames[def.value]); setSaveOpen(true); }

@@ -128,6 +128,10 @@ class DatabaseAdapter(ABC):
     async def get_database_info(self) -> DatabaseInfo:
         """Return engine type, platform and version."""
 
+    async def list_databases(self) -> list[tuple[str, bool]]:
+        """``(name, login may connect)`` for every user database on the server."""
+        raise NotSupportedError("Listing databases is not supported for this database type")
+
     # -- structural discovery ---------------------------------------------
 
     @abstractmethod

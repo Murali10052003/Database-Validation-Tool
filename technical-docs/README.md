@@ -9,7 +9,7 @@ installation.
 | Document | What it covers |
 | --- | --- |
 | [Capabilities and Support](capabilities-and-support.md) | Supported database engines, adapter identifiers and driver extras |
-| [Checksum and LOB Behavior](checksum-and-lob-behavior.md) | How row-count and checksum checks behave, including LOB columns, and where NULL differences are found |
+| [Row Count and LOB Behavior](row-count-and-lob-behavior.md) | How row-count and aggregate checks behave, including LOB columns, and where NULL differences are found |
 | [Correctness Hardening](correctness-hardening.md) | Comparison policies, saved progress and remaining limits |
 | [Full Data Compare](full-data-compare.md) | Row-by-row comparison: how it works, status meanings, keys without an index, parallel mode, cancel and resume, benchmarks |
 | [Reports and Exports](reports-and-exports.md) | Report formats, report view and JSON schema |

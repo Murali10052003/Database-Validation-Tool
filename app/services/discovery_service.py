@@ -40,6 +40,13 @@ class DiscoveryService:
         finally:
             await adapter.close()
 
+    async def list_databases(self, config: DatabaseConnectionConfig) -> list[tuple[str, bool]]:
+        adapter = adapter_factory.create(config)
+        try:
+            return await adapter.list_databases()
+        finally:
+            await adapter.close()
+
     async def list_schemas(self, config: DatabaseConnectionConfig) -> DatabaseModel:
         """Lightweight listing: database identity and visible schema names only."""
         adapter = adapter_factory.create(config)

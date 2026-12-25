@@ -76,6 +76,12 @@ export function forgetAccount(connection: Partial<ConnectionInput>): void {
   accounts.delete(connectionKey(connection));
 }
 
+// Another database on the same server keeps the signed-in account: the token is not per database.
+export function carryAccount(from: Partial<ConnectionInput>, to: Partial<ConnectionInput>): void {
+  const account = accounts.get(connectionKey(from));
+  if (account) accounts.set(connectionKey(to), account);
+}
+
 export function supportsEntraSignIn(type: string | undefined): boolean {
   return type === "azure_postgresql" || type === "azure_mysql";
 }

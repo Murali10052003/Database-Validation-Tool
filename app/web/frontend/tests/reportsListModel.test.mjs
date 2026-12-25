@@ -26,16 +26,10 @@ test("reports are filtered by status and by a part of the name or id, keeping th
   assert.deepEqual(ids("WARNING", "testing"), []);
 });
 
-test("reports are split into full data and standard, and older reports count as standard", () => {
-  const typed = [{ ...report("a1", "One", "FAIL"), mode: "full_data" }, report("b2", "Two", "PASS"),
-    { ...report("c3", "Three", "WARNING"), mode: "standard" }, { ...report("d4", "Four", "FAIL"), mode: "full_data" }];
-  assert.deepEqual(typed.map((r) => model.reportKind(r)), ["full_data", "standard", "standard", "full_data"]);
-  const groups = model.splitByKind(typed);
-  assert.deepEqual(groups.full_data.map((r) => r.migration_id), ["a1", "d4"]);
-  assert.deepEqual(groups.standard.map((r) => r.migration_id), ["b2", "c3"]);
-  assert.deepEqual(model.splitByKind([]), { full_data: [], standard: [] });
-  assert.equal(model.kindLabel("full_data"), "Row-level data comparison");
-  assert.equal(model.kindLabel("standard"), "Standard validation");
+test("the scope column names a row-comparison-only run and otherwise shows the profile", () => {
+  assert.equal(model.reportScope({ mode: "full_data" }, "Standard"), "Row comparison only");
+  assert.equal(model.reportScope({ mode: "standard" }, "Full"), "Full");
+  assert.equal(model.reportScope({}, "Quick"), "Quick");
 });
 
 test("the pass share rounds down so a failing report never shows 100%", () => {

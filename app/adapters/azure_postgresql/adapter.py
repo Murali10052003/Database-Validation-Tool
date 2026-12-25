@@ -75,7 +75,8 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
         return await psycopg.AsyncConnection.connect(
             host=self.config.host,
             port=self.config.port or 5432,
-            dbname=self.config.database,
+            # libpq would otherwise use the user name as the database name.
+            dbname=self.config.database or "postgres",
             user=self.config.username,
             password=await self._resolve_password(),
             connect_timeout=self.config.connect_timeout_seconds,
@@ -182,6 +183,10 @@ class AzurePostgreSQLAdapter(DatabaseAdapter):
         )
 
     # -- structural discovery ---------------------------------------------
+
+    async def list_databases(self) -> list[tuple[str, bool]]:
+        await self.connect()
+        return await self._metadata.get_databases()
 
     async def get_schemas(self, names: list[str] | None = None) -> list[SchemaModel]:
         await self.connect()

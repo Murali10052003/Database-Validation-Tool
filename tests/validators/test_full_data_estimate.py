@@ -292,15 +292,14 @@ async def test_a_standard_run_is_estimated_check_by_check_without_a_row_comparis
     Setup(monkeypatch, [table("T", sample_rows(5), stats)])
     config = MigrationRequest(
         source=SOURCE, target=TARGET, profile="custom",
-        selected_checks=["schema", "row_count", "aggregate", "checksum"],
+        selected_checks=["schema", "row_count", "aggregate", "referential_integrity"],
     ).to_migration_config()
     response = await EstimateService().estimate(config, calibrate=False, now=NOW)
     assert [c.check for c in response.checks] == ["structure", "row_count", "aggregate",
-                                                  "checksum"]
+                                                  "referential_integrity"]
     assert response.tables == [] and response.totals is None
     by_check = {c.check: c for c in response.checks}
     assert by_check["row_count"].eta_s == 2.0  # 10M rows at 5M rows/s
-    assert by_check["checksum"].eta_s == 0.1  # 0.5 s per table, 4 tables at a time
     assert response.total_eta_s == round(sum(c.eta_s for c in response.checks), 1)
     assert response.total_eta_low_s < response.total_eta_s < response.total_eta_high_s
 

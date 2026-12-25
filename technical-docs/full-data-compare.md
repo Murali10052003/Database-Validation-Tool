@@ -81,7 +81,7 @@ result. Settings live under `validation.full_compare` (`batch_size`, `queue_batc
   matches and a one-hour shift is a difference.
 - If **every** non-key column is omitted, the table is still compared by **key presence**.
 - A table without a primary key or a unique NOT NULL constraint is **NOT_SUPPORTED**
-  (use the checksum check, or add a key).
+  (add a key).
 
 ## Status meanings
 
@@ -143,7 +143,7 @@ starts with or without it.
 | CLI | `validate config.yaml --estimate-only` (add `--row-comparison` or `--mode full-data` to include the row comparison) |
 
 The answer lists one range per selected check (`checks`: structure, row counts, aggregates,
-checksums, referential integrity, full data comparison) and a total (`total_eta_s`,
+referential integrity, full data comparison) and a total (`total_eta_s`,
 `total_eta_low_s`, `total_eta_high_s`); `tables` and `totals` describe the row comparison and are
 empty when it is not selected. The figures of the other checks are rough, from fixed scan rates and
 the tables' statistics (a table without statistics is named in `warnings` and adds no time); they

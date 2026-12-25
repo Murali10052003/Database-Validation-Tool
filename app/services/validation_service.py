@@ -135,7 +135,6 @@ class ValidationService:
                                     if not target.strip()),
             ])),
             schema_options=config.validation.schema_options.model_dump(),
-            checksum_limit=config.validation.data.chunk_size,
             cancelled=ctx.cancelled,
             include_row_comparison=row_comparison,
         )

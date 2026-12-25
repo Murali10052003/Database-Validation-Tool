@@ -1,12 +1,8 @@
-"""Data-level validators: aggregate, checksum, ref-integrity."""
+"""Data-level validators: aggregate, ref-integrity."""
 
 from __future__ import annotations
 
-from datetime import datetime
-from decimal import Decimal
 from unittest.mock import AsyncMock
-
-import pytest
 
 from app.core.config import MappingConfig, MigrationConfig
 from app.core.enums import DatabaseType, LogicalType, ValidationStatus
@@ -18,7 +14,6 @@ from app.models.database import DatabaseModel
 from app.models.schema import SchemaModel
 from app.models.table import TableModel
 from app.validators.aggregate import AggregateValidator
-from app.validators.checksum import ChecksumValidator, _digest
 from app.validators.referential_integrity import ReferentialIntegrityValidator
 from tests.conftest import MockAdapter
 
@@ -185,33 +180,6 @@ async def test_aggregate_skips_key_and_identity_columns() -> None:
     assert results[0].status == ValidationStatus.PASS
 
 
-async def test_checksum_detects_cell_mismatch() -> None:
-    table = TableModel(schema_name="HR", name="EMP", columns=[_col("ID"), _col("NAME")])
-    src_model = _model(DatabaseType.ORACLE, "HR", table)
-    tgt_model = _model(DatabaseType.AZURE_POSTGRESQL, "hr",
-                       TableModel(schema_name="hr", name="emp", columns=[_col("id"), _col("name")]))
-    src = DataMock(DatabaseType.ORACLE, [SchemaModel(name="HR", tables=[table])],
-                   rows={("HR", "EMP"): [(1, "Alice"), (2, "Bob")]})
-    tgt = DataMock(DatabaseType.AZURE_POSTGRESQL, [SchemaModel(name="hr", tables=[])],
-                   rows={("hr", "emp"): [(1, "Alice"), (2, "Bobby")]})
-    results = await ChecksumValidator().validate(_ctx(src, tgt, src_model, tgt_model))
-    assert results[0].status == ValidationStatus.FAIL
-
-
-async def test_checksum_matches_identical_rows() -> None:
-    table = TableModel(schema_name="HR", name="EMP", columns=[_col("ID"), _col("NAME")])
-    src_model = _model(DatabaseType.ORACLE, "HR", table)
-    tgt_model = _model(DatabaseType.AZURE_POSTGRESQL, "hr",
-                       TableModel(schema_name="hr", name="emp", columns=[_col("id"), _col("name")]))
-    rows = [(1, "Alice"), (2, "Bob")]
-    src = DataMock(DatabaseType.ORACLE, [SchemaModel(name="HR", tables=[table])],
-                   rows={("HR", "EMP"): list(rows)})
-    tgt = DataMock(DatabaseType.AZURE_POSTGRESQL, [SchemaModel(name="hr", tables=[])],
-                   rows={("hr", "emp"): list(rows)})
-    results = await ChecksumValidator().validate(_ctx(src, tgt, src_model, tgt_model))
-    assert results[0].status == ValidationStatus.PASS
-
-
 async def test_referential_integrity_flags_orphans() -> None:
     fk = ConstraintModel(
         name="emp_dept_fk", constraint_type=ConstraintType.FOREIGN_KEY, columns=["dept_id"],
@@ -224,76 +192,3 @@ async def test_referential_integrity_flags_orphans() -> None:
     results = await ReferentialIntegrityValidator().validate(_ctx(tgt, tgt, None, tgt_model))
     assert results[0].status == ValidationStatus.FAIL
     assert results[0].target_value == 4
-
-
-@pytest.mark.parametrize("source,target", [
-    ([("a\x1fb", "c")], [("a", "b\x1fc")]),
-    ([("a\x1eb",)], [("a",), ("b",)]),
-    ([(None,)], [("\x00",)]),
-    ([("00123",)], [("123",)]),
-    ([(True,)], [(1,)]),
-    ([(b"abc",)], [("616263",)]),
-    ([(Decimal("12345678901234567890123456789012345678"),)],
-     [(Decimal("12345678901234567890123456789012345679"),)]),
-])
-def test_checksum_preserves_value_and_row_boundaries(source, target) -> None:
-    assert _digest(source) != _digest(target)
-
-
-def test_checksum_matches_equivalent_typed_values() -> None:
-    source = [(Decimal("100.00"), datetime.fromisoformat("2026-01-01T10:00:00+00:00"),
-               {"a": 1, "b": [2]})]
-    target = [(100, datetime.fromisoformat("2026-01-01T12:00:00+02:00"),
-               {"b": [2], "a": 1})]
-    assert _digest(source) == _digest(target)
-
-
-@pytest.mark.parametrize("validator", [ChecksumValidator])
-@pytest.mark.parametrize("source_value,target_value,expected", [
-    (object(), object(), ValidationStatus.NOT_SUPPORTED),
-    ("00123", "123", ValidationStatus.FAIL),
-    (Decimal("12345678901234567890123456789012345678"),
-     Decimal("12345678901234567890123456789012345679"), ValidationStatus.FAIL),
-    (datetime.fromisoformat("2026-01-01T10:00:00+00:00"),
-     datetime.fromisoformat("2026-01-01T12:00:00+02:00"), ValidationStatus.PASS),
-])
-async def test_data_validation_uses_exact_values(validator, source_value, target_value, expected) -> None:
-    source_table = TableModel(schema_name="HR", name="EMP", columns=[_col("VALUE")])
-    target_table = TableModel(schema_name="hr", name="emp", columns=[_col("value")])
-    source_model = _model(DatabaseType.ORACLE, "HR", source_table)
-    target_model = _model(DatabaseType.AZURE_POSTGRESQL, "hr", target_table)
-    source = DataMock(DatabaseType.ORACLE, source_model.schemas,
-                      rows={("HR", "EMP"): [(source_value,)]})
-    target = DataMock(DatabaseType.AZURE_POSTGRESQL, target_model.schemas,
-                      rows={("hr", "emp"): [(target_value,)]})
-    results = await validator().validate(_ctx(source, target, source_model, target_model))
-    assert results[0].status == expected
-    if expected == ValidationStatus.NOT_SUPPORTED:
-        assert "incomplete" in results[0].message
-
-
-@pytest.mark.parametrize("validator", [ChecksumValidator])
-@pytest.mark.parametrize("unknown_side", ["source", "target", "runtime"])
-async def test_unsupported_table_does_not_abort_later_tables(validator, unknown_side) -> None:
-    source_tables = [TableModel(schema_name="HR", name=name, columns=[_col("VALUE")])
-                     for name in ["UNSUPPORTED", "SUPPORTED"]]
-    target_tables = [TableModel(schema_name="hr", name=name, columns=[_col("value")])
-                     for name in ["unsupported", "supported"]]
-    if unknown_side == "source":
-        source_tables[0].columns[0].logical_type = LogicalType.UNKNOWN
-    elif unknown_side == "target":
-        target_tables[0].columns[0].logical_type = LogicalType.UNKNOWN
-    source_schemas = [SchemaModel(name="HR", tables=source_tables)]
-    target_schemas = [SchemaModel(name="hr", tables=target_tables)]
-    unsupported_value = object() if unknown_side == "runtime" else "identical"
-    source = DataMock(DatabaseType.ORACLE, source_schemas, rows={
-        ("HR", "UNSUPPORTED"): [(unsupported_value,)], ("HR", "SUPPORTED"): [("ok",)],
-    })
-    target = DataMock(DatabaseType.AZURE_POSTGRESQL, target_schemas, rows={
-        ("hr", "unsupported"): [(unsupported_value,)], ("hr", "supported"): [("ok",)],
-    })
-    context = _ctx(source, target,
-                   DatabaseModel(database_type=DatabaseType.ORACLE, schemas=source_schemas),
-                   DatabaseModel(database_type=DatabaseType.AZURE_POSTGRESQL, schemas=target_schemas))
-    results = await validator().validate(context)
-    assert [result.status for result in results] == [ValidationStatus.NOT_SUPPORTED, ValidationStatus.PASS]

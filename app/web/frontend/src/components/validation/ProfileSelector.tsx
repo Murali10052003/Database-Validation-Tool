@@ -29,11 +29,10 @@ export function ProfileSelector({ value, selected, onChange, rowComparison, onRo
     <div className="validation-required"><span><LockKeyhole size={13} />Connectivity required</span><span><LockKeyhole size={13} />Discovery required</span></div>
     <div className="validation-checks">{CHECK_GROUPS.map(group => <fieldset key={group.title}>
       <legend>{group.title}</legend>
-      {group.ids.map(id => VALIDATION_CHECKS.find(check => check.id === id)!).map(check => <label key={check.id} className={check.id === "checksum" ? "validation-check--with-hint" : undefined}>
+      {group.ids.map(id => VALIDATION_CHECKS.find(check => check.id === id)!).map(check => <label key={check.id}>
         <span className="validation-check__control">
           <input type="checkbox" checked={selected.includes(check.id)} onChange={event => onChange("custom", event.target.checked ? [...selected, check.id] : selected.filter(id => id !== check.id))} />{check.label}
         </span>
-        {check.id === "checksum" && <span className="validation-check__hint">First 100 ordered rows checked on both sides</span>}
       </label>)}
       {group.title === "Data" && <label className={`validation-check--with-hint${rowComparisonDisabledReason ? " is-disabled" : ""}`} title={rowComparisonDisabledReason ?? undefined}>
         <span className="validation-check__control">
