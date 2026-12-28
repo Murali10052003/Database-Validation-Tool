@@ -26,10 +26,10 @@ engine. Workflow:
    and blue gradients respectively. Connection input fields show a single thin
    gradient border on focus (teal-to-cyan for source, blue-to-violet for target),
    without a second outline or outer glow, in both light and dark themes.
-   For an Azure PostgreSQL target, the **Database** field is hidden until the test
-   passes (the sign-in uses the saved connection's database, or `postgres`). It then
-   lists every database on the server (templates and Azure system databases left out;
-   databases the login can't connect to are disabled). The other target fields are
+   When the source or target is Azure PostgreSQL, its **Database** field is hidden until
+   the test passes (the sign-in uses the saved connection's database, or `postgres`). It
+   then lists every database on the server (templates and Azure system databases left
+   out; databases the login can't connect to are disabled). That side's other fields are
    locked and **Continue to discovery** stays locked until a database is picked;
    picking a different one tests the connection again. **Edit connection** unlocks the
    fields. If a test fails because of the database, or the databases can't be listed,

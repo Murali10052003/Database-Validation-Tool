@@ -50,7 +50,7 @@ writing an adapter and registering it — the engine never changes.
 ### Validation
 
 - Structure checks: tables, columns, datatypes, indexes, constraints and other objects.
-- Data checks: row counts and numeric aggregates (and referential
+- Data checks: row counts, numeric aggregates and checksums (and referential
   integrity through the API, CLI and configuration files).
 - Custom source and target query assertions.
 - Quick, Standard and Custom check selections in the UI (Full also in the API and CLI), and
@@ -98,7 +98,7 @@ running. The estimate is optional.
 
 - The source and target are not read from one snapshot, so rows changed during a long
   run can appear as differences.
-- It runs on its own and does not include the standard checks (row counts, structure).
+- It runs on its own and does not include the standard checks (row counts, structure, checksums).
 
 Details: [Full data compare](technical-docs/full-data-compare.md).
 
@@ -591,7 +591,7 @@ sign-in is not authentication for access to this application.
 ## Technical Documentation
 
 Everything beyond the topics above lives in the [`technical-docs/`](technical-docs/README.md)
-folder: supported engines, row count and LOB behavior, correctness hardening, full data
+folder: supported engines, checksum and LOB behavior, correctness hardening, full data
 compare, reports and exports, architecture, Microsoft Entra ID setup, the web UI, and
 how to extend the application to a new database.
 

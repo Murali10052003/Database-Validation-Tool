@@ -1,4 +1,4 @@
-"""Canonical date/time serialization helpers."""
+"""Canonical date/time serialization helpers (used by data checksums later)."""
 
 from __future__ import annotations
 

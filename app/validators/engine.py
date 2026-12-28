@@ -25,6 +25,7 @@ from app.discovery.scoped_discovery import needs_keys, needs_structural
 from app.models.result import ValidationResult
 from app.validators.aggregate import AggregateValidator
 from app.validators.base import ResultPersistenceError, ValidationContext, Validator
+from app.validators.checksum import ChecksumValidator
 from app.validators.connectivity import ConnectivityValidator
 from app.validators.constraints import ConstraintValidator
 from app.validators.custom_query import CustomQueryValidator
@@ -64,6 +65,7 @@ _PROFILE_VALIDATORS: dict[ValidationProfile, list[str]] = {
         "row_count",
         "aggregate",
         "referential_integrity",
+        "checksum",
         "custom_query",
     ],
     ValidationProfile.CUSTOM: [*_STRUCTURAL, "row_count", "custom_query"],
@@ -90,6 +92,7 @@ class ValidationEngine:
             "row_count": RowCountValidator,
             "aggregate": AggregateValidator,
             "referential_integrity": ReferentialIntegrityValidator,
+            "checksum": ChecksumValidator,
             "custom_query": CustomQueryValidator,
             # Reached only through selected_stages (mode="full_data" or include_row_comparison);
             # it is in no profile list and cannot be selected as a check.
