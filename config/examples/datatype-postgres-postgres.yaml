@@ -23,3 +23,5 @@ mapping:
     mv_dt_source: mv_dt_good
 validation:
   profile: full
+  data:
+    chunk_size: 100

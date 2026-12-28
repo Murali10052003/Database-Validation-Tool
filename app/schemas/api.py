@@ -430,7 +430,7 @@ class EstimateCheck(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # structure | row_count | aggregate | referential_integrity | full_data_compare
+    # structure | row_count | aggregate | checksum | referential_integrity | full_data_compare
     check: str
     label: str
     covers: str

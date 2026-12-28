@@ -97,16 +97,11 @@ class DataValidationConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_removed_settings(cls, value: Any) -> Any:
-        """Configurations from when checksum validation existed still load."""
-        if isinstance(value, dict):
-            return {k: v for k, v in value.items() if k not in {"checksum", "chunk_size"}}
-        return value
-
+    # Maximum ordered rows hashed per side; larger tables get partial checksum coverage.
+    chunk_size: int = Field(default=100, ge=1)
     batch_size: int = 10_000
     parallel_workers: int = 4
+    checksum: bool = False
     # Time limit for each exact row-count query (0 disables the limit).
     timeout_seconds: int = Field(default=300, ge=0)
     # "exact_then_estimate": when an exact COUNT(*) times out, compare the database's
@@ -287,14 +282,14 @@ class CustomValidationConfig(BaseModel):
 ValidationCheck = Literal[
     "schema", "constraints", "indexes", "sequences", "views", "routines",
     "triggers", "partitions", "rules", "row_count", "aggregate",
-    "referential_integrity", "custom_query",
+    "referential_integrity", "checksum", "custom_query",
 ]
 
 
 def _drop_removed_checks(value: Any) -> Any:
-    """Saved configurations that list a removed check still load; it is ignored."""
+    """Saved configurations from when "null_count" existed still load; it is ignored."""
     if isinstance(value, list):
-        return [check for check in value if check not in {"null_count", "checksum"}]
+        return [check for check in value if check != "null_count"]
     return value
 
 

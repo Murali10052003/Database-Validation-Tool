@@ -113,7 +113,7 @@ export function ConnectionForm({ title, dbTypes, check, onChange, load, onSaved,
   const usesEntra = values.auth_method === "entra";
   // Connected to a server with a database list: only the database can be changed.
   const locked = !!databases && (!!check?.success || !!testing);
-  // On the PostgreSQL target (the side that picks databases) the field appears only once
+  // For PostgreSQL where databases are picked (Run validation page), the field appears only once
   // connected. It also appears, as a text box, when a failed test names the database, so a
   // wrong saved one can be corrected.
   const picksDatabase = !!onDatabasePicked && def.value === "azure_postgresql";

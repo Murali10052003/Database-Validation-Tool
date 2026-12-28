@@ -145,7 +145,7 @@ async def test_scoped_discovery_query_counts_against_unscoped_baseline():
     (["schema", "row_count", "custom_query"], False),
     (["aggregate"], True),  # aggregates skip key columns, which needs constraints
     (["schema", "constraints"], True),
-    (["row_count", "aggregate"], True),
+    (["row_count", "checksum"], True),
     (["views"], True),
 ])
 def test_needs_structural(checks, expected):

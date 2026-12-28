@@ -40,3 +40,5 @@ validation:
   schema:
     compare_columns: true
     compare_indexes: true
+  data:
+    checksum: false

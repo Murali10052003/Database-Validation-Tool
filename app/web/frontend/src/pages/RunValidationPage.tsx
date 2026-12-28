@@ -97,9 +97,9 @@ export function RunValidationPage() {
   const [sourceLoad, setSourceLoad] = useState<{ conn: SavedConnection; nonce: number } | null>(null);
   const [targetLoad, setTargetLoad] = useState<{ conn: SavedConnection; nonce: number } | null>(null);
   const [checks, setChecks] = useState<Partial<TestConnectionResponse>>({});
-  // Databases of the tested target server, shown only while the form still points at that server.
-  const [databaseList, setDatabaseList] = useState<{ server: string; databases: DatabaseOption[]; picked?: string } | null>(null);
-  const retestTarget = useRef(false);
+  // Databases of each tested PostgreSQL server, shown only while that form still points at it.
+  const [databaseLists, setDatabaseLists] = useState<Partial<Record<Side, { server: string; databases: DatabaseOption[]; picked?: string }>>>({});
+  const retestSide = useRef<Side | null>(null);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [emptySourceDiscovery, setEmptySourceDiscovery] = useState(false);
   const discoverySections = useRef<HTMLFieldSetElement>(null);
@@ -273,10 +273,10 @@ export function RunValidationPage() {
         const authorized = await authorizeConnection(connection, interactive);
         const result = await api.testSingleConnection(authorized);
         // Listed before the result is applied, so Continue never unlocks ahead of the dropdown.
-        if (side === "target" && result.success && connection.type === "azure_postgresql" && databaseList?.server !== serverKey(connection)) {
+        if (result.success && connection.type === "azure_postgresql" && databaseLists[side]?.server !== serverKey(connection)) {
           try {
             const { databases } = await api.listDatabases(authorized);
-            setDatabaseList({ server: serverKey(connection), databases });
+            setDatabaseLists(current => ({ ...current, [side]: { server: serverKey(connection), databases } }));
           } catch (error) {
             push(`Connected, but the databases couldn't be listed: ${error instanceof Error ? error.message : error}`, "warning");
           }
@@ -294,30 +294,42 @@ export function RunValidationPage() {
 
   // A database picked from the dropdown is a new connection: test it straight away.
   useEffect(() => {
-    if (!retestTarget.current) return;
-    retestTarget.current = false;
-    void testConnection("target", false);
+    const side = retestSide.current;
+    if (!side) return;
+    retestSide.current = null;
+    void testConnection(side, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
+  }, [source, target]);
 
-  const pickTargetDatabase = (name: string) => {
-    setDatabaseList(list => list && { ...list, picked: name });
+  const pickDatabase = (side: Side, name: string) => {
+    setDatabaseLists(current => current[side] ? { ...current, [side]: { ...current[side]!, picked: name } } : current);
     // The same database is already tested; another one is a new connection to test.
-    retestTarget.current = name !== target.database;
+    retestSide.current = name !== (side === "source" ? source : target).database ? side : null;
   };
+  const forgetDatabases = (side: Side) => setDatabaseLists(current => ({ ...current, [side]: undefined }));
 
-  // Unlocks the target fields again; the next test lists the databases afresh.
-  const editTarget = () => {
-    setDatabaseList(null);
-    setChecks(current => ({ ...current, target: undefined }));
+  // Unlocks the fields again; the next test lists the databases afresh.
+  const editConnection = (side: Side) => {
+    forgetDatabases(side);
+    setChecks(current => ({ ...current, [side]: undefined }));
     invalidate();
   };
 
   const disconnectAccount = (side: "source" | "target") => {
     forgetAccount(side === "source" ? source : target);
-    if (side === "target") setDatabaseList(null);
+    forgetDatabases(side);
     setChecks(current => ({ ...current, [side]: undefined }));
     invalidate();
+  };
+
+  const databaseProps = (side: Side) => {
+    const list = databaseLists[side];
+    return {
+      databases: list && list.server === serverKey(side === "source" ? source : target) ? list.databases : undefined,
+      pickedDatabase: list?.picked,
+      onDatabasePicked: (name: string) => pickDatabase(side, name),
+      onEdit: () => editConnection(side),
+    };
   };
 
   const loadSchemas = (side: "source" | "target") =>
@@ -431,9 +443,10 @@ export function RunValidationPage() {
     return launch(true, (executionId) => api.resumeRun(previous, payload, executionId), { runId: previous, state: runEndState });
   };
 
-  const needsDatabase = !!checks.target?.success && awaitingDatabase(databaseList, target);
-  const connected = !!checks.source?.success && !!checks.target?.success && !needsDatabase;
-  const onlyDatabaseMissing = needsDatabase && !!checks.source?.success;
+  const awaitingSides = (["source", "target"] as const).filter(side => !!checks[side]?.success && awaitingDatabase(databaseLists[side] ?? null, side === "source" ? source : target));
+  const connected = !!checks.source?.success && !!checks.target?.success && !awaitingSides.length;
+  const onlyDatabaseMissing = !!checks.source?.success && !!checks.target?.success && !!awaitingSides.length;
+  const databasePrompt = `Select a ${awaitingSides.join(" and ")} database`;
   const discovered = hasSourceTables(plan);
   const canDiscover = connected && scopeReady(sourceSchemas, targetSchemas);
   const hasObjects = allObjects || parseObjects(included).length > 0;
@@ -604,7 +617,7 @@ export function RunValidationPage() {
         body: <p>{EMPTY_SOURCE_GUIDANCE}</p>,
         actions: [{ label: "Back to discovery", variant: "primary", onClick: () => setStep("discovery") }],
       });
-      if (stage === 1 && onlyDatabaseMissing) return push("Select a target database to continue.", "warning");
+      if (stage === 1 && onlyDatabaseMissing) return push(`${databasePrompt} to continue.`, "warning");
       if (stage === 1) return setConfirm({
         tone: "warning", title: "Test both connections first", lead: "Discovery reads from both databases, so both connections need to pass a test.",
         body: <ul>{(["source", "target"] as const).map(side => <li key={side}>{checks[side]?.success ? <CircleCheck size={16} className="text-success" /> : <CircleDashed size={16} className="text-warning" />}{side === "source" ? "Source" : "Target"} · {describeConnection(side === "source" ? source : target)} — {sideStatus(side)}</li>)}</ul>,
@@ -680,7 +693,7 @@ export function RunValidationPage() {
   };
 
   const statusLine: Record<number, [string, string]> = {
-    1: ["Step 1 of 3 · Connections", onlyDatabaseMissing ? "Select a target database to continue" : `${connStatus} · both must pass to continue`],
+    1: ["Step 1 of 3 · Connections", onlyDatabaseMissing ? `${databasePrompt} to continue` : `${connStatus} · both must pass to continue`],
     2: ["Step 2 of 3 · Discovery & scope", reviewBlockedByEmptySource ? "No source tables found · Review & validate locked" : canDiscover ? `${schemaScopeLabel(sourceSchemas)} → ${schemaScopeLabel(targetSchemas)} · discovery not started` : "Select source and target schemas, then run discovery"],
     3: [`Discovering objects… ${percent}%`, "Continue to review when discovery finishes"],
     4: ["Discovery complete · unsaved mapping changes", "Changes are saved when you continue to review"],
@@ -722,7 +735,7 @@ export function RunValidationPage() {
           <StepCard id="connections" current={step} number={1} icon={Plug} title="Connections" tone={tile("connections").tone} label={tile("connections").label}
             description="Choose saved connections or enter the details for the source and target, then test both."
             footer={<>
-              <span className="step-card__hint">{stage === 1 ? <><Lock size={15} />{onlyDatabaseMissing ? "Select a target database to unlock discovery" : "Test both connections to unlock discovery"}</> : <><CircleCheck size={15} />Connections verified</>}</span>
+              <span className="step-card__hint">{stage === 1 ? <><Lock size={15} />{onlyDatabaseMissing ? `${databasePrompt} to unlock discovery` : "Test both connections to unlock discovery"}</> : <><CircleCheck size={15} />Connections verified</>}</span>
               <Button variant="primary" icon={<ArrowRight size={16} />} aria-disabled={stage === 1 || undefined} onClick={() => { if (stage === 1) setGateTried(true); goTo("discovery"); }}>Continue to discovery</Button>
             </>}>
             {notices.map(notice => <Banner key={notice.id} tone={notice.tone} title={notice.title} text={notice.text} onDismiss={() => setNotices(list => list.filter(item => item.id !== notice.id))} />)}
@@ -780,8 +793,8 @@ export function RunValidationPage() {
                   actions={<Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={() => setConfirm(changeConnectionConfirm(() => setConnectionsUnlocked(true)))}>Edit connections</Button>} />}
                 <fieldset disabled={!!busy || connectionsLocked} className="workflow-fields">
                   <div className="grid-2 connection-editors">
-                    <ConnectionForm key={`source-${sourceReset}`} title="Source" dbTypes={SOURCE_DB_TYPES} check={checks.source ?? null} onChange={onSource} load={sourceLoad} onTest={() => testConnection("source")} testing={busy === "test-source"} signedInAs={signedInAccount(source)} onDisconnect={() => disconnectAccount("source")} />
-                    <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} databases={databaseList && databaseList.server === serverKey(target) ? databaseList.databases : undefined} pickedDatabase={databaseList?.picked} onDatabasePicked={pickTargetDatabase} onEdit={editTarget} />
+                    <ConnectionForm key={`source-${sourceReset}`} title="Source" dbTypes={SOURCE_DB_TYPES} check={checks.source ?? null} onChange={onSource} load={sourceLoad} onTest={() => testConnection("source")} testing={busy === "test-source"} signedInAs={signedInAccount(source)} onDisconnect={() => disconnectAccount("source")} {...databaseProps("source")} />
+                    <ConnectionForm key={`target-${targetReset}`} title="Target" dbTypes={TARGET_DB_TYPES} check={checks.target ?? null} onChange={onTarget} load={targetLoad} onTest={() => testConnection("target")} testing={busy === "test-target"} signedInAs={signedInAccount(target)} onDisconnect={() => disconnectAccount("target")} {...databaseProps("target")} />
                   </div>
                 </fieldset>
               </div>

@@ -11,7 +11,7 @@ export type DatabaseType =
 export type DeploymentPlatform = "self_managed" | "azure" | "unknown";
 export type AuthMethod = "password" | "entra";
 export type ValidationProfileName = "quick" | "standard" | "full" | "custom";
-export type ValidationCheck = "schema" | "constraints" | "indexes" | "sequences" | "views" | "routines" | "triggers" | "partitions" | "row_count" | "aggregate" | "referential_integrity";
+export type ValidationCheck = "schema" | "constraints" | "indexes" | "sequences" | "views" | "routines" | "triggers" | "partitions" | "row_count" | "aggregate" | "referential_integrity" | "checksum";
 
 export type ValidationStatus =
   | "PASS"
@@ -294,7 +294,7 @@ export interface ValidationReport {
     excluded_objects: string[];
     schema_options: Record<string, boolean>;
     sample_limit?: number | null;
-    checksum_limit?: number;
+    checksum_limit: number;
     snapshot_consistent: boolean;
     // The user cancelled the run: the report holds only what was compared before it stopped.
     cancelled?: boolean;
@@ -394,7 +394,7 @@ export interface KeyCheckResponse {
 }
 
 export interface EstimateCheck {
-  // structure | row_count | aggregate | referential_integrity | full_data_compare
+  // structure | row_count | aggregate | checksum | referential_integrity | full_data_compare
   check: string;
   label: string;
   covers: string;
